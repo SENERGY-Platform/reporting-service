@@ -135,7 +135,7 @@ func bearerWithClaims(claims map[string]any) string {
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
 	return "Bearer " + enc(map[string]string{"alg": "none", "typ": "JWT"}) + "." +
-		enc(claims) + ".signature"
+		enc(claims) + ".c2lnbmF0dXJl" // base64url, golang-jwt v5 decodes the segment without verifying it
 }
 
 func send(t *testing.T, engine *gin.Engine, method string, path string, body string, authorization string) *httptest.ResponseRecorder {

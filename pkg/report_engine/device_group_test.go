@@ -110,13 +110,16 @@ func deviceGroupClient(t *testing.T) (*Client, *atomic.Int32) {
 func groupReportObject(valueType string, options *lib.QueryOptions) lib.ReportObject {
 	groupId := "urn:infai:ses:device-group:1"
 	groupTime := "1d"
+	// the wrapper refuses a grouped element whose columns do not aggregate
+	groupType := "last"
 	return lib.ReportObject{
 		DataType: lib.DataType{Name: "consumption", ValueType: valueType},
 		Query: &timescaleModels.QueriesRequestElement{
 			DeviceGroupId: &groupId,
 			GroupTime:     &groupTime,
 			Columns: []timescaleModels.QueriesRequestElementColumn{{
-				Criteria: models.DeviceGroupFilterCriteria{FunctionId: "urn:infai:ses:measuring-function:energy", AspectId: "urn:infai:ses:aspect:electricity"},
+				Criteria:  models.DeviceGroupFilterCriteria{FunctionId: "urn:infai:ses:measuring-function:energy", AspectId: "urn:infai:ses:aspect:electricity"},
+				GroupType: &groupType,
 			}},
 		},
 		QueryOptions: options,

@@ -181,11 +181,14 @@ func TestQueryReportsAnUnparsableResponse(t *testing.T) {
 func groupQuery() timescaleModels.QueriesRequestElement {
 	groupId := "urn:infai:ses:device-group:1"
 	groupTime := "1d"
+	// the wrapper refuses a grouped element whose columns do not aggregate
+	groupType := "last"
 	return timescaleModels.QueriesRequestElement{
 		DeviceGroupId: &groupId,
 		GroupTime:     &groupTime,
 		Columns: []timescaleModels.QueriesRequestElementColumn{{
-			Criteria: models.DeviceGroupFilterCriteria{FunctionId: "urn:infai:ses:measuring-function:energy", AspectId: "urn:infai:ses:aspect:electricity"},
+			Criteria:  models.DeviceGroupFilterCriteria{FunctionId: "urn:infai:ses:measuring-function:energy", AspectId: "urn:infai:ses:aspect:electricity"},
+			GroupType: &groupType,
 		}},
 	}
 }
@@ -418,9 +421,9 @@ func TestQueryRejectsAnAggregateOrderedByAValueColumn(t *testing.T) {
 // An aggregate that cannot be computed is refused without querying the wrapper.
 func TestQueryRejectsAnUnmergeableAggregateBeforeFetching(t *testing.T) {
 	cases := map[string]func(*timescaleModels.QueriesRequestElement){
-		"no group time and no limit": func(q *timescaleModels.QueriesRequestElement) { q.GroupTime = nil },
+		"no group time and no limit": func(q *timescaleModels.QueriesRequestElement) { q.GroupTime, q.Columns[0].GroupType = nil, nil },
 		"no group time and limit 5": func(q *timescaleModels.QueriesRequestElement) {
-			q.GroupTime = nil
+			q.GroupTime, q.Columns[0].GroupType = nil, nil
 			q.Limit = intPtr(5)
 		},
 		"ordered by a value column": func(q *timescaleModels.QueriesRequestElement) { q.OrderColumnIndex = intPtr(1) },
@@ -453,7 +456,7 @@ func TestQueryMergesTheLatestValueOfEveryDeviceWithoutAGroupTime(t *testing.T) {
 		{"deviceId":"dev-2","data":[[["2025-01-01T00:00:00Z",2]]]}
 	]`)
 	query := groupQuery()
-	query.GroupTime = nil
+	query.GroupTime, query.Columns[0].GroupType = nil, nil
 	query.Limit = intPtr(1)
 
 	got, _, err := client.Query("Bearer t", query, lib.QueryOptions{})
@@ -469,7 +472,7 @@ func TestQueryMergesTheLatestValueOfEveryDeviceWithoutAGroupTime(t *testing.T) {
 func TestQueryPerDeviceAcceptsAQueryWithoutGroupTime(t *testing.T) {
 	client := testClient(t, http.StatusOK, groupResponse)
 	query := groupQuery()
-	query.GroupTime = nil
+	query.GroupTime, query.Columns[0].GroupType = nil, nil
 
 	if _, _, err := client.QueryPerDevice("Bearer t", query, lib.QueryOptions{}); err != nil {
 		t.Errorf("unexpected error: %v", err)

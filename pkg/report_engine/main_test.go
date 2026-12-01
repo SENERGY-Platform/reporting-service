@@ -101,7 +101,7 @@ func testToken(t *testing.T, userId string) string {
 	}
 	header := enc(map[string]string{"alg": "none", "typ": "JWT"})
 	payload := enc(map[string]any{"sub": userId, "preferred_username": userId})
-	return "Bearer " + header + "." + payload + ".signature"
+	return "Bearer " + header + "." + payload + ".c2lnbmF0dXJl" // base64url, golang-jwt v5 decodes the segment without verifying it
 }
 
 // keycloakStub answers the token exchange call of a report job worker with a token

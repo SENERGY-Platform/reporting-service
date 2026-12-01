@@ -125,7 +125,7 @@ func bearer(userId string) string {
 		return base64.RawURLEncoding.EncodeToString(b)
 	}
 	return "Bearer " + enc(map[string]string{"alg": "none", "typ": "JWT"}) + "." +
-		enc(map[string]any{"sub": userId}) + ".signature"
+		enc(map[string]any{"sub": userId}) + ".c2lnbmF0dXJl" // base64url, golang-jwt v5 decodes the segment without verifying it
 }
 
 func do(t *testing.T, engine *gin.Engine, method string, path string, body string, userId string) *httptest.ResponseRecorder {
