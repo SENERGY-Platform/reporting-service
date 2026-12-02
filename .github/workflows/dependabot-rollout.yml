@@ -1,6 +1,6 @@
-# Rolls a security update merged by dependabot-auto.yml out to the senergy cluster: once the image of
-# the merge commit is built, it sets the new tag in rancher-2-defs on branch senergy. prodnew stays manual.
-name: Dependabot security rollout
+# Rolls a Go update merged by dependabot-auto.yml out to the senergy cluster: once the image of the
+# merge commit is built, it sets the new tag in rancher-2-defs on branch senergy. prodnew stays manual.
+name: Dependabot rollout
 
 on:
   workflow_run:
@@ -20,7 +20,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      contains(github.event.workflow_run.head_commit.message, 'Auto-merged-security-update:')
+      contains(github.event.workflow_run.head_commit.message, 'Auto-merged-update: go')
     runs-on: ubuntu-latest
     concurrency:
       group: dependabot-rollout
@@ -87,9 +87,9 @@ jobs:
           bot_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
-          ghsa=$(grep -oE 'Auto-merged-security-update: GHSA-[a-z0-9-]+' <<<"$MESSAGE" | cut -d' ' -f2 || true)
+          ghsa=$(grep -oE '^Advisory: GHSA-[a-z0-9-]+' <<<"$MESSAGE" | cut -d' ' -f2 || true)
           git commit -q -am "chore(${GITHUB_REPOSITORY#*/}): roll to $TAG" \
-            -m "Security update ${ghsa:-} merged automatically in ${GITHUB_REPOSITORY}@${SHA}."
+            -m "Dependabot update${ghsa:+ for $ghsa} merged automatically in ${GITHUB_REPOSITORY}@${SHA}."
           for _ in 1 2 3 4 5; do
             git push -q origin HEAD:senergy && exit 0
             git pull -q --rebase origin senergy

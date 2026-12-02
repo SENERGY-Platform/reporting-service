@@ -1,6 +1,6 @@
-# Re-runs dependabot-auto.yml once a day for each Dependabot pull request whose release was too young.
+# Re-runs dependabot-auto.yml once a day for each Dependabot pull request whose update was too young.
 # A re-run keeps the privileges and Dependabot secrets of the original run.
-name: Dependabot security recheck
+name: Dependabot recheck
 
 on:
   schedule:
