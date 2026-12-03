@@ -18,12 +18,26 @@ package models
 
 import (
 	snrgyModels "github.com/SENERGY-Platform/models/go/models"
+	"github.com/SENERGY-Platform/reporting-service/pkg/apis/connection_log"
 )
 
 type DeviceState struct {
 	snrgyModels.Device
 	DisplayName string     `json:"display_name"`
 	LogHistory  LogHistory `json:"log_history"`
+	// Quality is only set for a deviceQuery with withConnectionQuality, so the JSON of
+	// other reports stays as it was.
+	Quality *connection_log.DeviceQuality `json:"quality,omitempty"`
+}
+
+// DeviceQualityResult is what a deviceQuery with withConnectionQuality turns into.
+// The thresholds and the timezone are the ones the service judged with.
+type DeviceQualityResult struct {
+	Devices    []DeviceState                     `json:"devices"`
+	Since      string                            `json:"since,omitempty"`
+	Until      string                            `json:"until,omitempty"`
+	Timezone   string                            `json:"timezone,omitempty"`
+	Thresholds *connection_log.QualityThresholds `json:"thresholds,omitempty"`
 }
 type LogHistory struct {
 	Values [][3]interface{} `json:"values"`

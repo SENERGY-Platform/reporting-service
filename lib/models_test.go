@@ -170,3 +170,19 @@ func TestReportObjectWithoutAFiguresQueryDoesNotSerializeOne(t *testing.T) {
 		t.Errorf("got %s", raw)
 	}
 }
+
+func TestReportObjectReadsALocationQuery(t *testing.T) {
+	var object ReportObject
+	if err := json.Unmarshal([]byte(`{"name":"plan","valueType":"object","locationQuery":{}}`), &object); err != nil {
+		t.Fatal(err)
+	}
+	if object.LocationQuery == nil || object.LocationQuery.WithImage != nil {
+		t.Errorf("an empty locationQuery must be set with withImage absent: %+v", object.LocationQuery)
+	}
+	if err := json.Unmarshal([]byte(`{"locationQuery":{"withImage":false}}`), &object); err != nil {
+		t.Fatal(err)
+	}
+	if object.LocationQuery.WithImage == nil || *object.LocationQuery.WithImage {
+		t.Errorf("withImage = %v", object.LocationQuery.WithImage)
+	}
+}

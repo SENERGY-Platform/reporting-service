@@ -294,6 +294,24 @@ func TestNewReadsFiguresUrlFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestNewAnomalyDetectionUrlIsEmptyByDefaultAndReadFromTheEnvironment(t *testing.T) {
+	cfg, err := New("")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.AnomalyDetection.Url != "" {
+		t.Errorf("anomaly detection url = %q, want empty", cfg.AnomalyDetection.Url)
+	}
+	t.Setenv("ANOMALY_DETECTION_URL", "https://gateway.example/anomaly-detection")
+	cfg, err = New("")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.AnomalyDetection.Url != "https://gateway.example/anomaly-detection" {
+		t.Errorf("anomaly detection url = %q", cfg.AnomalyDetection.Url)
+	}
+}
+
 func TestNewFiguresTimeout(t *testing.T) {
 	cfg, err := New("")
 	if err != nil {

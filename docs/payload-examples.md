@@ -377,6 +377,160 @@ Labels are `01.10.2026` (day), `KW 40 2026` (week, ISO year), `Oktober 2026` (mo
 - Each call to the device repository and figures is bound by `FIGURES_TIMEOUT`,
   default `2m`.
 
+### Location queries
+
+An object with a `locationQuery` is resolved from the device repository with the token
+of the run, so it lists the locations that user may read. It needs no `FIGURES_URL`.
+`valueType` is `object`, and `{}` is the minimal form.
+
+```json
+{
+  "plan": {
+    "name": "plan",
+    "valueType": "object",
+    "locationQuery": { "withImage": false }
+  }
+}
+```
+
+`withImage` is `true` by default. A plan image is a data url that can be hundreds of
+kilobytes, so set it to `false` when the report only needs the assignment of devices
+to locations. The image is then returned as an empty string.
+
+What the template receives as `plan`:
+
+```json
+{
+  "locations": [
+    {
+      "id": "urn:infai:ses:location:a",
+      "name": "Hall A",
+      "description": "",
+      "image": "",
+      "deviceIds": ["urn:infai:ses:device:1"],
+      "deviceGroupIds": []
+    }
+  ],
+  "locationByDevice": {
+    "urn:infai:ses:device:1": { "id": "urn:infai:ses:location:a", "name": "Hall A" }
+  }
+}
+```
+
+`locations` is ordered by name. `locationByDevice` is built from `deviceIds` only. A
+device that belongs to a location only through a device group is missing there, the
+group ids stay in `deviceGroupIds`. A device in several locations is listed under
+the first one in the order of `locations`. `image` is empty until a user sets a plan
+image in the web ui.
+
+### Connection quality of devices
+
+A `deviceQuery` lists the devices of the user with their connection history. With
+`withConnectionQuality: true` each entry also carries the verdict of the connection log
+service for the same period. It is `false` by default, so existing reports and their
+load do not change.
+
+```json
+{
+  "devices": {
+    "name": "devices",
+    "valueType": "array",
+    "deviceQuery": { "last": "7d", "withConnectionQuality": true }
+  }
+}
+```
+
+Without the flag the template receives the plain list. With it, an object:
+
+```json
+{
+  "devices": [
+    {
+      "id": "urn:infai:ses:device:1",
+      "display_name": "Boiler",
+      "log_history": { "values": [] },
+      "quality": {
+        "id": "urn:infai:ses:device:1",
+        "no_data": false,
+        "changes": 12,
+        "last_change": "2026-12-03T11:00:00Z",
+        "connected_at_end": true,
+        "flapping": true,
+        "flapping_max_changes_in_window": 5,
+        "daytime_only": false,
+        "daytime_share": 0.2,
+        "outages": 6,
+        "daytime_outages": 1
+      }
+    }
+  ],
+  "since": "2026-11-26T12:00:00Z",
+  "until": "2026-12-03T12:00:00Z",
+  "timezone": "Europe/Berlin",
+  "thresholds": {
+    "flap_max_changes": 3, "flap_window_seconds": 300,
+    "work_hours_start": 6, "work_hours_end": 18,
+    "daytime_share": 0.9, "daytime_min_outages": 3
+  }
+}
+```
+
+The thresholds and the timezone are the ones the service judged with and are given once.
+A device without any history is in the list with `no_data: true`. The history and the
+quality cover the same period, which ends at one point in time for both. If the quality
+cannot be read, the whole run fails, so a report never shows devices without findings
+because the findings were missing.
+
+### Anomaly queries
+
+An object with an `anomalyQuery` is resolved from the anomaly detection service with the
+token of the run. It needs `ANOMALY_DETECTION_URL`, without it a report with an
+`anomalyQuery` fails and all others run. `last` is required, for example `7d`.
+`handlers` limits the result to these handlers, empty means all.
+
+```json
+{
+  "anomalies": {
+    "name": "anomalies",
+    "valueType": "object",
+    "anomalyQuery": { "last": "7d", "handlers": ["standstill_anom_consumption_gas_liter"] }
+  }
+}
+```
+
+What the template receives as `anomalies`:
+
+```json
+{
+  "anomalies": [
+    {
+      "handler": "standstill_anom_consumption_gas_liter",
+      "device": "urn:infai:ses:device:1",
+      "service": "urn:infai:ses:service:1",
+      "description": "no consumption for 6 hours",
+      "unix_timestamp": 1764000000
+    }
+  ],
+  "byDevice": {
+    "urn:infai:ses:device:1": [
+      {
+        "handler": "standstill_anom_consumption_gas_liter",
+        "device": "urn:infai:ses:device:1",
+        "service": "urn:infai:ses:service:1",
+        "description": "no consumption for 6 hours",
+        "unix_timestamp": 1764000000
+      }
+    ]
+  },
+  "truncated": false
+}
+```
+
+The entries keep the field names of the service. Both lists are newest first. A device
+without an anomaly is not in `byDevice`, so check for its absence. At most 5000
+anomalies are read. If there are more, `truncated` is `true` and the newest 5000 are
+returned.
+
 ## Writing templates
 
 Needs `TEMPLATE_FOLDER` and `TEMPLATE_AUTHOR_ROLE` (otherwise `404`) and the

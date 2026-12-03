@@ -55,7 +55,8 @@ concurrency limit against jsreport and the Timescale wrapper.
 |---|---|
 | `SENERGY_DB_URL`, `SENERGY_DB_PORT` | the Timescale wrapper the report data is read from |
 | `FIGURES_URL` | the figures service including the gateway's path for it, for example `https://gateway.example/figures`. Empty by default, which makes a report object with a `figuresQuery` fail. |
-| `FIGURES_TIMEOUT` | how long a call to figures and to the device repository may take for a `figuresQuery`, default `2m` |
+| `FIGURES_TIMEOUT` | how long a call to figures and to the device repository may take, for a `figuresQuery` and for the locations of a `locationQuery`, default `2m` |
+| `ANOMALY_DETECTION_URL` | the anomaly detection service including the gateway's path for it, for example `https://gateway.example/anomaly-detection`. Empty by default, which makes a report object with an `anomalyQuery` fail. A call to it is bound by `FIGURES_TIMEOUT`. |
 | `TEMPLATE_FOLDER` | name of the jsreport folder that holds one subfolder per report group, looked up with the caller's token. Empty by default. |
 | `TEMPLATE_GROUP_CLAIM` | token claim whose value is the name of the caller's subfolder of `TEMPLATE_FOLDER`, default `group`. It is the claim jsreport reads the caller's group from. |
 | `TEMPLATE_AUTHOR_ROLE` | realm role a caller needs to create, change, delete and preview templates. Empty by default. While either value is empty, those endpoints answer `404`. |

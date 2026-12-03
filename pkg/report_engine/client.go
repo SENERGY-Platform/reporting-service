@@ -30,6 +30,7 @@ import (
 	connectionLogModels "github.com/SENERGY-Platform/connection-log/pkg/model"
 	snrgyModels "github.com/SENERGY-Platform/models/go/models"
 	"github.com/SENERGY-Platform/reporting-service/lib"
+	"github.com/SENERGY-Platform/reporting-service/pkg/apis/anomaly_detection"
 	"github.com/SENERGY-Platform/reporting-service/pkg/apis/connection_log"
 	"github.com/SENERGY-Platform/reporting-service/pkg/apis/device_manager"
 	"github.com/SENERGY-Platform/reporting-service/pkg/apis/device_repository"
@@ -62,10 +63,12 @@ type Client struct {
 	Config        *config.Config
 	DeviceManager *device_manager.Client
 	ConnectionLog *connection_log.Client
-	// Figures and DeviceRepository are nil without FIGURES_URL, which makes a
-	// figuresQuery fail instead of calling a made-up address.
+	// Figures is nil without FIGURES_URL, which makes a figuresQuery fail instead of
+	// calling a made-up address.
 	Figures          *figures.Client
 	DeviceRepository *device_repository.Client
+	// Anomalies is nil without ANOMALY_DETECTION_URL, which makes an anomalyQuery fail.
+	Anomalies *anomaly_detection.Client
 	// now is the clock of a run, replaceable in tests.
 	now func() time.Time
 	// jobs is shared between the api handlers and the report job workers. It is a
@@ -93,11 +96,15 @@ func NewClient(driver ReportingDriver, config *config.Config) *Client {
 		config.SNRGY.Url,
 		config.SNRGY.Port,
 	)
+	timeout := FiguresTimeout(config)
 	client := &Client{Driver: driver, DBClient: dbClient, Config: config, DeviceManager: deviceManagerClient, ConnectionLog: connectionLogClient, jobs: newJobQueue()}
+	// A locationQuery needs the device repository without figures.
+	client.DeviceRepository = device_repository.NewClient(config.SNRGY.Url, config.SNRGY.Port, timeout)
 	if config.Figures.Url != "" {
-		timeout := FiguresTimeout(config)
 		client.Figures = figures.NewClient(config.Figures.Url, timeout)
-		client.DeviceRepository = device_repository.NewClient(config.SNRGY.Url, config.SNRGY.Port, timeout)
+	}
+	if config.AnomalyDetection.Url != "" {
+		client.Anomalies = anomaly_detection.NewClient(config.AnomalyDetection.Url, timeout)
 	}
 	return client
 }
@@ -229,6 +236,24 @@ func (r *Client) setReportFileData(data map[string]lib.ReportObject, authToken s
 			resultData[key] = figuresResult
 			continue
 		}
+		if value.LocationQuery != nil {
+			var locationResult lib.LocationResult
+			locationResult, err = r.locationData(authToken, *value.LocationQuery)
+			if err != nil {
+				return nil, fmt.Errorf("report object %s: %w", key, err)
+			}
+			resultData[key] = locationResult
+			continue
+		}
+		if value.AnomalyQuery != nil {
+			var anomalyResult lib.AnomalyResult
+			anomalyResult, err = r.anomalyData(authToken, *value.AnomalyQuery)
+			if err != nil {
+				return nil, fmt.Errorf("report object %s: %w", key, err)
+			}
+			resultData[key] = anomalyResult
+			continue
+		}
 		switch value.ValueType {
 		case "string", "int", "float", "float64":
 			if value.Value != nil {
@@ -353,10 +378,34 @@ func (r *Client) setReportFileData(data map[string]lib.ReportObject, authToken s
 					deviceIds = append(deviceIds, device.Id)
 				}
 
+				// one clock reading for the history and the quality, so both cover the same period
+				now := r.clock()
+
 				// get device states data
 				responseDataStates, err = r.ConnectionLog.Query(authToken, deviceIds, duration)
 				if err != nil {
 					return
+				}
+
+				// A failing quality query fails the run: a report without the findings
+				// looks like a plant without findings.
+				var quality connection_log.ConnectionQuality
+				withQuality := value.DeviceQuery.WithConnectionQuality != nil && *value.DeviceQuery.WithConnectionQuality
+				// Also asked with an empty device list: the answer carries the period and the
+				// thresholds the report prints, and a run that silently drops them renders an
+				// empty table that reads like a plant without findings.
+				if withQuality {
+					quality, err = r.ConnectionLog.Quality(authToken, deviceIds, now.Add(-duration), now)
+					if err != nil {
+						return nil, fmt.Errorf("report object %s: %w", key, err)
+					}
+				}
+				qualityById := make(map[string]connection_log.DeviceQuality, len(quality.Devices))
+				for _, deviceQuality := range quality.Devices {
+					qualityById[deviceQuality.Id] = deviceQuality
+				}
+				if withQuality {
+					responseDataStates = addDevicesWithoutHistory(responseDataStates, qualityById)
 				}
 				// make request data by putting the device and states data together,
 				// keep the old format, so the template does not need to be changed
@@ -369,7 +418,7 @@ func (r *Client) setReportFileData(data map[string]lib.ReportObject, authToken s
 							if deviceStates.PrevState != nil {
 								logHistory.Values = append(logHistory.Values, [][3]interface{}{
 									// cut the timeline at the desired duration (from the request)
-									{time.Now().Add(-duration).Unix(), deviceStates.PrevState.Connected, time.Now().Add(-duration)},
+									{now.Add(-duration).Unix(), deviceStates.PrevState.Connected, now.Add(-duration)},
 								}...)
 							}
 
@@ -387,15 +436,29 @@ func (r *Client) setReportFileData(data map[string]lib.ReportObject, authToken s
 									}
 								}
 							}
-							requestData = append(requestData, jsreportModels.DeviceState{
+							if withQuality && logHistory.Values == nil {
+								// A device with no history at all is the finding this branch
+								// exists for, and a template that counts the entries must not
+								// break on it.
+								logHistory.Values = [][3]interface{}{}
+							}
+							state := jsreportModels.DeviceState{
 								Device:      device,
 								DisplayName: device.Name,
 								LogHistory:  logHistory,
-							})
+							}
+							if deviceQuality, ok := qualityById[device.Id]; ok {
+								state.Quality = &deviceQuality
+							}
+							requestData = append(requestData, state)
 						}
 					}
 				}
-				resultData[key] = requestData
+				if withQuality {
+					resultData[key] = qualityResult(requestData, quality)
+				} else {
+					resultData[key] = requestData
+				}
 			}
 		}
 	}

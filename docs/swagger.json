@@ -834,11 +834,40 @@
                 }
             }
         },
+        "lib.AnomalyQuery": {
+            "type": "object",
+            "properties": {
+                "handlers": {
+                    "description": "Handlers limits the anomalies to these handlers, empty means all.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "last": {
+                    "description": "Last is required, for example \"7d\". Without a period the service answers with\neverything it ever collected.",
+                    "type": "string"
+                }
+            }
+        },
         "lib.DeviceQuery": {
             "type": "object",
             "properties": {
                 "last": {
                     "type": "string"
+                },
+                "withConnectionQuality": {
+                    "description": "WithConnectionQuality is false by default. When true, the result is an object\nwith the devices, each with its connection quality, and the thresholds used.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "lib.LocationQuery": {
+            "type": "object",
+            "properties": {
+                "withImage": {
+                    "description": "WithImage is true by default. A plan image is a data url that can be hundreds of\nkilobytes, so a report that only needs the device assignment sets it to false.",
+                    "type": "boolean"
                 }
             }
         },
@@ -1046,6 +1075,9 @@
         "lib.ReportObject": {
             "type": "object",
             "properties": {
+                "anomalyQuery": {
+                    "$ref": "#/definitions/lib.AnomalyQuery"
+                },
                 "children": {
                     "type": "object",
                     "additionalProperties": {
@@ -1066,6 +1098,9 @@
                 },
                 "length": {
                     "type": "integer"
+                },
+                "locationQuery": {
+                    "$ref": "#/definitions/lib.LocationQuery"
                 },
                 "name": {
                     "type": "string"

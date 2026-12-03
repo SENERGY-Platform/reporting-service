@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"time"
 
+	anomalyDetection "github.com/SENERGY-Platform/reporting-service/pkg/apis/anomaly_detection"
 	timescaleModels "github.com/SENERGY-Platform/timescale-wrapper/pkg/model"
 )
 
@@ -73,13 +74,15 @@ type DataType struct {
 
 type ReportObject struct {
 	DataType
-	Value        interface{}                            `json:"value,omitempty"`
-	Query        *timescaleModels.QueriesRequestElement `json:"query,omitempty"`
-	QueryOptions *QueryOptions                          `json:"queryOptions,omitempty"`
-	DeviceQuery  *DeviceQuery                           `json:"deviceQuery,omitempty"`
-	FiguresQuery *FiguresQuery                          `json:"figuresQuery,omitempty"`
-	Fields       map[string]ReportObject                `json:"fields,omitempty"`
-	Children     map[string]ReportObject                `json:"children,omitempty"`
+	Value         interface{}                            `json:"value,omitempty"`
+	Query         *timescaleModels.QueriesRequestElement `json:"query,omitempty"`
+	QueryOptions  *QueryOptions                          `json:"queryOptions,omitempty"`
+	DeviceQuery   *DeviceQuery                           `json:"deviceQuery,omitempty"`
+	FiguresQuery  *FiguresQuery                          `json:"figuresQuery,omitempty"`
+	LocationQuery *LocationQuery                         `json:"locationQuery,omitempty"`
+	AnomalyQuery  *AnomalyQuery                          `json:"anomalyQuery,omitempty"`
+	Fields        map[string]ReportObject                `json:"fields,omitempty"`
+	Children      map[string]ReportObject                `json:"children,omitempty"`
 }
 
 type QueryOptions struct {
@@ -137,6 +140,63 @@ type DeviceSeries struct {
 
 type DeviceQuery struct {
 	Last *string `json:"last,omitempty"`
+	// WithConnectionQuality is false by default. When true, the result is an object
+	// with the devices, each with its connection quality, and the thresholds used.
+	WithConnectionQuality *bool `json:"withConnectionQuality,omitempty"`
+}
+
+// AnomalyQuery asks the anomaly detection service for the anomalies of the user. The
+// resolved answer replaces the report object, in the form of AnomalyResult.
+type AnomalyQuery struct {
+	// Last is required, for example "7d". Without a period the service answers with
+	// everything it ever collected.
+	Last *string `json:"last,omitempty"`
+	// Handlers limits the anomalies to these handlers, empty means all.
+	Handlers []string `json:"handlers,omitempty"`
+}
+
+// LocationQuery asks for the locations of the user. The resolved answer replaces the
+// report object in the data handed to the template, in the form of LocationResult.
+type LocationQuery struct {
+	// WithImage is true by default. A plan image is a data url that can be hundreds of
+	// kilobytes, so a report that only needs the device assignment sets it to false.
+	WithImage *bool `json:"withImage,omitempty"`
+}
+
+// LocationEntry is one location in a LocationResult.
+type LocationEntry struct {
+	Id             string   `json:"id"`
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	Image          string   `json:"image"`
+	DeviceIds      []string `json:"deviceIds"`
+	DeviceGroupIds []string `json:"deviceGroupIds"`
+}
+
+// LocationRef is the location a device belongs to.
+type LocationRef struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// LocationResult is what a report object with a locationQuery turns into.
+type LocationResult struct {
+	Locations []LocationEntry `json:"locations"`
+	// LocationByDevice maps a device id to its location, built from the device ids of
+	// the locations only. A device assigned through a device group is not in it.
+	LocationByDevice map[string]LocationRef `json:"locationByDevice"`
+}
+
+// AnomalyResult is what a report object with an anomalyQuery turns into. The entries
+// keep the field names of the anomaly detection service.
+type AnomalyResult struct {
+	// Anomalies is newest first.
+	Anomalies []anomalyDetection.Anomaly `json:"anomalies"`
+	// ByDevice holds the anomalies of each device, newest first. A device without an
+	// anomaly is not in it.
+	ByDevice map[string][]anomalyDetection.Anomaly `json:"byDevice"`
+	// Truncated is true when more anomalies exist than were read, the newest are kept.
+	Truncated bool `json:"truncated"`
 }
 
 type Report struct {

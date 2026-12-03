@@ -43,6 +43,13 @@ type FiguresConfig struct {
 	Timeout string `json:"timeout" env_var:"FIGURES_TIMEOUT"`
 }
 
+// AnomalyDetectionConfig points at the anomaly detection service. It is only reachable
+// through the gateway, so the url includes the gateway's path for it. Empty disables
+// anomalyQuery.
+type AnomalyDetectionConfig struct {
+	Url string `json:"url" env_var:"ANOMALY_DETECTION_URL"`
+}
+
 // TemplateConfig enables writing templates. Both values have to be set, otherwise
 // the endpoints that create, change, delete and preview templates answer 404.
 type TemplateConfig struct {
@@ -74,17 +81,18 @@ type MailConfig struct {
 }
 
 type Config struct {
-	Logger                  LoggerConfig   `json:"logger" env_var:"LOGGER_CONFIG"`
-	URLPrefix               string         `json:"url_prefix" env_var:"URL_PREFIX"`
-	ServerPort              int            `json:"server_port" env_var:"SERVER_PORT"`
-	Debug                   bool           `json:"debug" env_var:"DEBUG"`
-	JSReport                JSReportConfig `json:"jsreport"`
-	SNRGY                   SNRGYConfig    `json:"snrgy"`
-	Figures                 FiguresConfig  `json:"figures"`
-	Templates               TemplateConfig `json:"templates"`
-	Keycloak                KeycloakConfig `json:"keycloak"`
-	Mail                    MailConfig     `json:"mail"`
-	SchedulerTickerDuration string         `json:"scheduler_ticker_duration" env_var:"SCHEDULER_TICKER_DURATION"`
+	Logger                  LoggerConfig           `json:"logger" env_var:"LOGGER_CONFIG"`
+	URLPrefix               string                 `json:"url_prefix" env_var:"URL_PREFIX"`
+	ServerPort              int                    `json:"server_port" env_var:"SERVER_PORT"`
+	Debug                   bool                   `json:"debug" env_var:"DEBUG"`
+	JSReport                JSReportConfig         `json:"jsreport"`
+	SNRGY                   SNRGYConfig            `json:"snrgy"`
+	Figures                 FiguresConfig          `json:"figures"`
+	AnomalyDetection        AnomalyDetectionConfig `json:"anomaly_detection"`
+	Templates               TemplateConfig         `json:"templates"`
+	Keycloak                KeycloakConfig         `json:"keycloak"`
+	Mail                    MailConfig             `json:"mail"`
+	SchedulerTickerDuration string                 `json:"scheduler_ticker_duration" env_var:"SCHEDULER_TICKER_DURATION"`
 	// MongoUrl is passed to the driver unchanged and logged with the config, so
 	// credentials belong in MongoUser and MongoPassword.
 	MongoUrl        string                 `json:"mongo_url" env_var:"MONGO_URL"`

@@ -19,8 +19,10 @@ package device_repository
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/SENERGY-Platform/reporting-service/pkg/util"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,7 +88,7 @@ func (c *Client) GetGraph(authTokenString string, id string) (graph Graph, err e
 		return
 	}
 	if response.StatusCode() != http.StatusOK {
-		return graph, &StatusError{Status: response.StatusCode(), Body: response.String()}
+		return graph, &StatusError{Status: response.StatusCode(), Body: util.ShortUpstreamBody(response.String())}
 	}
 	if err = json.Unmarshal(response.Body(), &graph); err != nil {
 		return graph, fmt.Errorf("device_repository.client - response unmarshal error: %w", err)
@@ -113,7 +115,7 @@ func (c *Client) GetDeviceTypeNames(authTokenString string, deviceIds []string) 
 			return nil, err
 		}
 		if response.StatusCode() != http.StatusOK {
-			return nil, &StatusError{Status: response.StatusCode(), Body: response.String()}
+			return nil, &StatusError{Status: response.StatusCode(), Body: util.ShortUpstreamBody(response.String())}
 		}
 		var devices []struct {
 			Id             string `json:"id"`
@@ -129,4 +131,58 @@ func (c *Client) GetDeviceTypeNames(authTokenString string, deviceIds []string) 
 		}
 	}
 	return names, nil
+}
+
+// Location is a place of the user with its devices and device groups. Image is a
+// data url set in the web ui, empty as long as none was set.
+type Location struct {
+	Id             string   `json:"id"`
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	Image          string   `json:"image"`
+	DeviceIds      []string `json:"device_ids"`
+	DeviceGroupIds []string `json:"device_group_ids"`
+}
+
+const (
+	locationPageSize = 100
+	// maxLocations bounds the loop against a backend that answers every offset with the same
+	// page. The count of X-Total-Count and the empty page both depend on the other side
+	// behaving, and a job worker that spins forever reports nothing at all.
+	maxLocations = 10000
+)
+
+// ListLocations reads every location the token may read, in the order of the api
+// (name ascending). It stops at the count of X-Total-Count, at an empty page or at
+// maxLocations, so neither a missing header nor an ignored offset can make it loop.
+func (c *Client) ListLocations(authTokenString string) ([]Location, error) {
+	locations := []Location{}
+	for {
+		response, err := c.HttpClient.R().
+			SetHeader("Authorization", authTokenString).
+			SetQueryParam("limit", strconv.Itoa(locationPageSize)).
+			SetQueryParam("offset", strconv.Itoa(len(locations))).
+			SetQueryParam("sort", "name.asc").
+			Get(c.BaseUrl + "/device-repository/locations")
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode() != http.StatusOK {
+			return nil, &StatusError{Status: response.StatusCode(), Body: util.ShortUpstreamBody(response.String())}
+		}
+		var page []Location
+		if err = json.Unmarshal(response.Body(), &page); err != nil {
+			return nil, fmt.Errorf("device_repository.client - response unmarshal error: %w", err)
+		}
+		if len(page) == 0 {
+			return locations, nil
+		}
+		locations = append(locations, page...)
+		if total, convErr := strconv.Atoi(response.Header().Get("X-Total-Count")); convErr == nil && len(locations) >= total {
+			return locations, nil
+		}
+		if len(locations) >= maxLocations {
+			return nil, fmt.Errorf("device_repository.client - more than %v locations, the service does not seem to page", maxLocations)
+		}
+	}
 }
