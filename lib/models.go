@@ -41,6 +41,13 @@ type Template struct {
 	// Helpers is the author's handlebars helpers of a template written through
 	// /templates, without the fixed set the service puts in front of them.
 	Helpers string `json:"helpers,omitempty"`
+	// Own reports that the template lies in the caller's own template folder, so the
+	// caller may change and delete it. Every template is a standard template while
+	// writing templates is not configured.
+	Own bool `json:"own"`
+	// FolderShortId is the engine folder the template lies in. It only serves to tell
+	// the caller's own templates apart and is left out of the answer.
+	FolderShortId string `json:"-"`
 }
 
 type Data struct {

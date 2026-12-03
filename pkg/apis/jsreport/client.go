@@ -73,7 +73,7 @@ func NewJSReportClient(url string, port int64) *Client {
 }
 
 func (j *Client) GetTemplates(authString string) (templates []lib.Template, err error) {
-	response, err := j.HttpClient.R().SetHeader("Authorization", authString).Get(j.BaseUrl + "/odata/templates?$select=name,recipe")
+	response, err := j.HttpClient.R().SetHeader("Authorization", authString).Get(j.BaseUrl + "/odata/templates?$select=name,recipe,folder")
 	if err != nil {
 		return
 	}
@@ -87,9 +87,10 @@ func (j *Client) GetTemplates(authString string) (templates []lib.Template, err 
 	}
 	for _, jsTemplate := range resp.Templates {
 		templates = append(templates, lib.Template{
-			Id:   jsTemplate.Id,
-			Name: jsTemplate.Name,
-			Type: TypeMap[jsTemplate.Recipe],
+			Id:            jsTemplate.Id,
+			Name:          jsTemplate.Name,
+			Type:          TypeMap[jsTemplate.Recipe],
+			FolderShortId: jsTemplate.Folder.ShortId,
 		})
 	}
 	return

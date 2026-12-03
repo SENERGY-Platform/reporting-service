@@ -86,6 +86,27 @@ func (r *Client) templateFolder(driver TemplateAuthoring, authString string) (st
 	return driver.FindSubfolderShortId(parent, group, authString)
 }
 
+// markOwnTemplates flags the templates in the caller's group folder, the ones the
+// caller may change and delete. A caller without a group, a folder it cannot read and
+// an engine that cannot write templates leave every template unmarked, because a list
+// that every reader needs must not fail over the extra lookup.
+func (r *Client) markOwnTemplates(templates []lib.Template, authString string) {
+	if r.Config == nil || !r.Config.Templates.Enabled() {
+		return
+	}
+	driver, err := r.templateDriver()
+	if err != nil {
+		return
+	}
+	folder, err := r.templateFolder(driver, authString)
+	if err != nil || folder == "" {
+		return
+	}
+	for i := range templates {
+		templates[i].Own = templates[i].FolderShortId == folder
+	}
+}
+
 // CreateTemplate creates a template in the caller's group folder. The folder is looked
 // up with the caller's token, so a caller who cannot read it gets no template.
 func (r *Client) CreateTemplate(input lib.TemplateInput, authString string) (lib.Template, error) {

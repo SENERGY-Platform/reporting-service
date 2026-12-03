@@ -15,18 +15,25 @@ behind it in [report job design](report-job-design.md).
 
 ## GET /templates
 
+`own` marks a template in the caller's own folder, the ones the caller may change
+and delete (see [Writing templates](#writing-templates)). It is `false` for every
+template while writing templates is not configured, and also for a caller whose
+token names no group.
+
 ```json
 {
   "data": [
     {
       "name": "test",
       "id": "lNrdyWKHZnDQEP8X",
-      "data": {}
+      "data": {},
+      "own": false
     },
     {
       "name": "...",
       "id": "...",
-      "data": {}
+      "data": {},
+      "own": true
     }
   ]
 }

@@ -159,6 +159,30 @@ func TestGetTemplatesReadsTheTemplateList(t *testing.T) {
 	}
 }
 
+// The folder tells a caller's own template from a standard one, so the list asks for it.
+func TestGetTemplatesReadsTheFolderOfEachTemplate(t *testing.T) {
+	var asked string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"value":[{"_id":"t1","name":"Own","recipe":"chrome-pdf","folder":{"shortid":"sub-g1"}}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	client := &Client{BaseUrl: srv.URL, HttpClient: resty.New()}
+
+	templates, err := client.GetTemplates("Bearer t")
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(asked, "folder") {
+		t.Errorf("query = %q, want the folder selected", asked)
+	}
+	if len(templates) != 1 || templates[0].FolderShortId != "sub-g1" {
+		t.Errorf("got %+v, want the folder of the template", templates)
+	}
+}
+
 func TestGetTemplatesReportsAnUnparsableBody(t *testing.T) {
 	client := stubJSReport(t, http.StatusOK, "not json")
 

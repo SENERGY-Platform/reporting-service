@@ -227,3 +227,94 @@ func TestWithoutAGroupClaimNoFolderIsLookedUp(t *testing.T) {
 		t.Errorf("looked up %q and created in %q, want nothing", driver.looked, driver.createdIn)
 	}
 }
+
+// listDriver answers the template list with templates in the folders it is given.
+type listDriver struct {
+	folderDriver
+	templates []lib.Template
+	folderErr error
+}
+
+func (d *listDriver) GetTemplates(string) ([]lib.Template, error) {
+	return append([]lib.Template(nil), d.templates...), nil
+}
+
+func (d *listDriver) FindSubfolderShortId(parent string, name string, auth string) (string, error) {
+	if d.folderErr != nil {
+		return "", d.folderErr
+	}
+	return d.folderDriver.FindSubfolderShortId(parent, name, auth)
+}
+
+func listedTemplates() []lib.Template {
+	return []lib.Template{
+		{Id: "t1", Name: "Standard", FolderShortId: "senergy-reports"},
+		{Id: "t2", Name: "Own", FolderShortId: "sub-g1"},
+	}
+}
+
+func templatesConfig() *config.Config {
+	return &config.Config{Templates: config.TemplateConfig{Folder: "custom_reports", AuthorRole: "r", GroupClaim: "group"}}
+}
+
+// The list says which templates the caller may change and delete.
+func TestTemplateListMarksTheTemplatesOfTheCallersFolder(t *testing.T) {
+	client := &Client{Driver: &listDriver{templates: listedTemplates()}, Config: templatesConfig()}
+
+	templates, err := client.GetTemplates(previewToken())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(templates) != 2 {
+		t.Fatalf("got %d templates, want 2", len(templates))
+	}
+	if templates[0].Own {
+		t.Errorf("template %q is marked as own, want a standard template", templates[0].Id)
+	}
+	if !templates[1].Own {
+		t.Errorf("template %q is not marked as own", templates[1].Id)
+	}
+}
+
+// A reader without a group folder still gets the list, with nothing of their own.
+func TestTemplateListWithoutAReadableFolderMarksNothing(t *testing.T) {
+	cases := map[string]struct {
+		client *Client
+		token  string
+	}{
+		"templates not configured": {&Client{Driver: &listDriver{templates: listedTemplates()}, Config: &config.Config{}}, previewToken()},
+		"no group claim":           {&Client{Driver: &listDriver{templates: listedTemplates()}, Config: templatesConfig()}, groupToken("")},
+		"folder not readable": {&Client{
+			Driver: &listDriver{templates: listedTemplates(), folderErr: lib.ErrTemplateFolderAccess},
+			Config: templatesConfig(),
+		}, previewToken()},
+		"driver cannot write templates": {&Client{Driver: &listOnlyDriver{templates: listedTemplates()}, Config: templatesConfig()}, previewToken()},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			templates, err := c.client.GetTemplates(c.token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(templates) != 2 {
+				t.Fatalf("got %d templates, want 2", len(templates))
+			}
+			for _, template := range templates {
+				if template.Own {
+					t.Errorf("template %q is marked as own", template.Id)
+				}
+			}
+		})
+	}
+}
+
+// listOnlyDriver cannot write templates at all, as a driver other than jsreport.
+type listOnlyDriver struct {
+	fakeDriver
+	templates []lib.Template
+}
+
+func (d *listOnlyDriver) GetTemplates(string) ([]lib.Template, error) {
+	return append([]lib.Template(nil), d.templates...), nil
+}

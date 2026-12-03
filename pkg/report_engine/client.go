@@ -107,6 +107,10 @@ func NewClient(driver ReportingDriver, config *config.Config) *Client {
 // Returns a slice of Template objects and an error if the operation fails.
 func (r *Client) GetTemplates(authTokenString string) (templates []lib.Template, err error) {
 	templates, err = r.Driver.GetTemplates(authTokenString)
+	if err != nil {
+		return
+	}
+	r.markOwnTemplates(templates, authTokenString)
 	return
 }
 
