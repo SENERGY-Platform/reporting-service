@@ -1088,6 +1088,10 @@
                 "data": {
                     "$ref": "#/definitions/lib.Data"
                 },
+                "description": {
+                    "description": "Description says in one or two sentences what the template is for. It is stored\nas an asset next to the template, since a jsreport template has no such field.",
+                    "type": "string"
+                },
                 "helpers": {
                     "description": "Helpers is the author's handlebars helpers of a template written through\n/templates, without the fixed set the service puts in front of them.",
                     "type": "string"
@@ -1111,6 +1115,10 @@
             "type": "object",
             "properties": {
                 "content": {
+                    "type": "string"
+                },
+                "description": {
+                    "description": "Description says what the template is for. An empty one removes the stored description.",
                     "type": "string"
                 },
                 "helpers": {

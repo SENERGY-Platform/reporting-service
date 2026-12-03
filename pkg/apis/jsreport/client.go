@@ -17,6 +17,7 @@
 package jsreport
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"net/url"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/SENERGY-Platform/reporting-service/lib"
 )
@@ -85,15 +87,103 @@ func (j *Client) GetTemplates(authString string) (templates []lib.Template, err 
 	if err != nil {
 		return
 	}
+	targets := make([]descriptionKey, 0, len(resp.Templates))
 	for _, jsTemplate := range resp.Templates {
+		targets = append(targets, descriptionKey{name: jsTemplate.Name, folderShortId: jsTemplate.Folder.ShortId})
+	}
+	descriptions := j.loadDescriptions(targets, authString)
+	for _, jsTemplate := range resp.Templates {
+		key := descriptionKey{name: jsTemplate.Name, folderShortId: jsTemplate.Folder.ShortId}
 		templates = append(templates, lib.Template{
 			Id:            jsTemplate.Id,
 			Name:          jsTemplate.Name,
+			Description:   descriptions[key],
 			Type:          TypeMap[jsTemplate.Recipe],
 			FolderShortId: jsTemplate.Folder.ShortId,
 		})
 	}
 	return
+}
+
+const (
+	descriptionSuffix = ".description.txt"
+	// asset names per request of the second step, which keeps the filter short
+	descriptionBatchSize = 50
+)
+
+// descriptionKey names the asset that holds a template's description: it lies in the
+// template's folder and is called after the template.
+type descriptionKey struct {
+	name          string
+	folderShortId string
+}
+
+func descriptionAssetName(templateName string) string {
+	return templateName + descriptionSuffix
+}
+
+// loadDescriptions reads the descriptions of the given templates. It lists only the
+// names of all assets and fetches the content of the matching description assets,
+// because the assets include large scripts that must not be read on every call.
+// A failure leaves the descriptions out instead of failing, because a template list
+// that every reader needs must not fail over the extra lookup.
+func (j *Client) loadDescriptions(targets []descriptionKey, authString string) map[descriptionKey]string {
+	wanted := make(map[descriptionKey]bool, len(targets))
+	for _, target := range targets {
+		wanted[descriptionKey{name: descriptionAssetName(target.name), folderShortId: target.folderShortId}] = true
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+	response, err := j.HttpClient.R().SetHeader("Authorization", authString).Get(j.BaseUrl + "/odata/assets?$select=name,folder")
+	if err != nil || checkResponse(response) != nil {
+		return nil
+	}
+	var listed AssetResponse
+	if json.Unmarshal(response.Body(), &listed) != nil {
+		return nil
+	}
+	// filtered by name, the only property this installation is known to filter on,
+	// see FindFolderShortId. The folder is checked here instead, which an asset of
+	// the same name in another folder then fails.
+	var names []string
+	seen := map[string]bool{}
+	for _, asset := range listed.Assets {
+		if asset.Id == "" || seen[asset.Name] || !strings.HasSuffix(asset.Name, descriptionSuffix) {
+			continue
+		}
+		if !wanted[descriptionKey{name: asset.Name, folderShortId: asset.Folder.ShortId}] {
+			continue
+		}
+		seen[asset.Name] = true
+		names = append(names, asset.Name)
+	}
+	descriptions := map[descriptionKey]string{}
+	for start := 0; start < len(names); start += descriptionBatchSize {
+		batch := names[start:min(start+descriptionBatchSize, len(names))]
+		conditions := make([]string, len(batch))
+		for i, name := range batch {
+			conditions[i] = "name eq " + odataQuote(name)
+		}
+		response, err = j.HttpClient.R().SetHeader("Authorization", authString).
+			Get(j.BaseUrl + "/odata/assets?$select=name,content,folder&$filter=" + url.QueryEscape(strings.Join(conditions, " or ")))
+		if err != nil || checkResponse(response) != nil {
+			return nil
+		}
+		var fetched AssetResponse
+		if json.Unmarshal(response.Body(), &fetched) != nil {
+			return nil
+		}
+		for _, asset := range fetched.Assets {
+			text, err := base64.StdEncoding.DecodeString(asset.Content)
+			if err != nil {
+				continue
+			}
+			key := descriptionKey{name: strings.TrimSuffix(asset.Name, descriptionSuffix), folderShortId: asset.Folder.ShortId}
+			descriptions[key] = string(text)
+		}
+	}
+	return descriptions
 }
 
 func (j *Client) GetTemplateById(templateId string, authString string) (template lib.Template, err error) {
@@ -120,6 +210,8 @@ func (j *Client) GetTemplateById(templateId string, authString string) (template
 	template.Name = resp.Name
 	template.Type = TypeMap[resp.Recipe]
 	template.Helpers = lib.AuthorTemplateHelpers(resp.Helpers)
+	key := descriptionKey{name: resp.Name, folderShortId: resp.Folder.ShortId}
+	template.Description = j.loadDescriptions([]descriptionKey{key}, authString)[key]
 
 	template.Data.Id = jsData.Id
 	template.Data.Name = jsData.Name

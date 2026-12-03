@@ -90,3 +90,15 @@ type ErrorResponseDetails struct {
 	Message string `json:"message,omitempty"`
 	Stack   string `json:"stack,omitempty"`
 }
+
+type AssetResponse struct {
+	Assets []Asset `json:"value,omitempty"`
+}
+
+type Asset struct {
+	Name   string  `json:"name,omitempty"`
+	Id     string  `json:"_id,omitempty"`
+	Folder ShortId `json:"folder,omitempty"`
+	// Content is base64, as jsreport delivers the Edm.Binary property of an asset.
+	Content string `json:"content,omitempty"`
+}

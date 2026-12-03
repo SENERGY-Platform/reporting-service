@@ -38,6 +38,8 @@ type TemplateInput struct {
 	Name    string `json:"name"`
 	Recipe  string `json:"recipe"`
 	Content string `json:"content"`
+	// Description says what the template is for. An empty one removes the stored description.
+	Description string `json:"description,omitempty"`
 	// Helpers is the JavaScript of the template's handlebars helpers.
 	Helpers string `json:"helpers,omitempty"`
 	// SampleData is stored as the template's data entity and shown in the editor.

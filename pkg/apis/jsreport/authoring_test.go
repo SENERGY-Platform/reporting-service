@@ -17,6 +17,7 @@
 package jsreport
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -251,6 +252,7 @@ func TestUpdateTemplatePatchesTemplateAndData(t *testing.T) {
 	client, rec := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
 		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
 		"GET /odata/templates":         {http.StatusOK, listEntries},
 		"PATCH /odata/data('d1')":      {http.StatusNoContent, ``},
 		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
@@ -312,6 +314,7 @@ func TestUpdateTemplateKeepingItsOwnNameIsNotAConflict(t *testing.T) {
 	client, _ := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
 		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
 		"GET /odata/templates":         {http.StatusOK, listEntries},
 		"PATCH /odata/data('d1')":      {http.StatusNoContent, ``},
 		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
@@ -347,6 +350,7 @@ func TestUpdateTemplateWritesTheTemplateBackWhenTheDataIsRefused(t *testing.T) {
 	client, rec := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
 		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
 		"GET /odata/templates":         {http.StatusOK, noEntities},
 		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
 		"PATCH /odata/data('d1')":      {http.StatusForbidden, `{"error":{"message":"Permission denied"}}`},
@@ -372,6 +376,7 @@ func TestUpdateTemplateGivesATemplateWithForeignDataANewDataEntity(t *testing.T)
 	client, rec := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
 		"GET /odata/data":              {http.StatusOK, foreign},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
 		"GET /odata/templates":         {http.StatusOK, noEntities},
 		"POST /odata/data":             {http.StatusCreated, `{"_id":"d2","shortid":"newshort"}`},
 		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
@@ -400,6 +405,7 @@ func TestUpdateRemovesTheNewDataWhenTheTemplateCannotBeRelinked(t *testing.T) {
 	client, rec := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
 		"GET /odata/data":              {http.StatusOK, foreign},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
 		"GET /odata/templates":         {http.StatusOK, noEntities},
 		"POST /odata/data":             {http.StatusCreated, `{"_id":"d2","shortid":"newshort"}`},
 		"PATCH /odata/templates('t1')": {http.StatusForbidden, `{"error":{"message":"Permission denied"}}`},
@@ -487,6 +493,7 @@ func TestDeleteTemplateRemovesTemplateThenData(t *testing.T) {
 	client, rec := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":    {http.StatusOK, storedT1},
 		"GET /odata/data":               {http.StatusOK, storedData},
+		"GET /odata/assets":             {http.StatusOK, noEntities},
 		"DELETE /odata/templates('t1')": {http.StatusNoContent, ``},
 		"DELETE /odata/data('d1')":      {http.StatusNoContent, ``},
 	})
@@ -508,6 +515,7 @@ func TestDeleteTemplateKeepsDataOutsideTheFolder(t *testing.T) {
 	client, rec := newRecordingJSReport(t, map[string]reply{
 		"GET /odata/templates('t1')":    {http.StatusOK, storedT1},
 		"GET /odata/data":               {http.StatusOK, foreign},
+		"GET /odata/assets":             {http.StatusOK, noEntities},
 		"DELETE /odata/templates('t1')": {http.StatusNoContent, ``},
 	})
 
@@ -731,4 +739,207 @@ func TestWriteUnauthorizedIsReportedAsSuch(t *testing.T) {
 func jsonQuote(text string) string {
 	raw, _ := json.Marshal(text)
 	return string(raw)
+}
+
+const storedDescription = `{"value":[{"_id":"a1","name":"Alt.description.txt","folder":{"shortid":"fshort"}}]}`
+
+func b64Text(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+
+func TestCreateTemplateStoresTheDescriptionAsAnAssetNextToIt(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates":  {http.StatusOK, noEntities},
+		"GET /odata/data":       {http.StatusOK, noEntities},
+		"GET /odata/assets":     {http.StatusOK, noEntities},
+		"POST /odata/data":      {http.StatusCreated, `{"_id":"d1","shortid":"dshort"}`},
+		"POST /odata/templates": {http.StatusCreated, `{"_id":"t1","shortid":"tshort","name":"Verbrauch","recipe":"chrome-pdf"}`},
+		"POST /odata/assets":    {http.StatusCreated, `{"_id":"a1"}`},
+	})
+	input := sampleInput()
+	input.Description = "Zählt den Verbrauch"
+
+	template, err := client.CreateTemplate("fshort", input, "Bearer caller")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset := rec.find(http.MethodPost, "/odata/assets")
+	if asset == nil || asset.Auth != "Bearer caller" {
+		t.Fatalf("asset call = %+v, want the caller's token", asset)
+	}
+	if asset.Body["name"] != "Verbrauch.description.txt" || asset.Body["content"] != b64Text("Zählt den Verbrauch") {
+		t.Errorf("asset body = %v", asset.Body)
+	}
+	if folder, _ := asset.Body["folder"].(map[string]any); folder["shortid"] != "fshort" {
+		t.Errorf("asset folder = %v, want fshort", asset.Body["folder"])
+	}
+	if template.Description != "Zählt den Verbrauch" {
+		t.Errorf("description = %q, want it in the answer", template.Description)
+	}
+}
+
+func TestCreateTemplateWithoutADescriptionWritesNoAsset(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates":  {http.StatusOK, noEntities},
+		"GET /odata/data":       {http.StatusOK, noEntities},
+		"POST /odata/data":      {http.StatusCreated, `{"_id":"d1","shortid":"dshort"}`},
+		"POST /odata/templates": {http.StatusCreated, `{"_id":"t1","name":"Verbrauch"}`},
+	})
+
+	if _, err := client.CreateTemplate("fshort", sampleInput(), "Bearer caller"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(rec.all(http.MethodPost, "/odata/assets")) != 0 {
+		t.Error("an asset was written for a template without a description")
+	}
+}
+
+func TestCreateTemplateRemovesTemplateAndDataWhenTheDescriptionIsRefused(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates":          {http.StatusOK, noEntities},
+		"GET /odata/data":               {http.StatusOK, noEntities},
+		"GET /odata/assets":             {http.StatusOK, noEntities},
+		"POST /odata/data":              {http.StatusCreated, `{"_id":"d1","shortid":"dshort"}`},
+		"POST /odata/templates":         {http.StatusCreated, `{"_id":"t1","name":"Verbrauch"}`},
+		"POST /odata/assets":            {http.StatusForbidden, `{"error":{"message":"Permission denied"}}`},
+		"DELETE /odata/templates('t1')": {http.StatusNoContent, ``},
+		"DELETE /odata/data('d1')":      {http.StatusNoContent, ``},
+	})
+	input := sampleInput()
+	input.Description = "x"
+
+	_, err := client.CreateTemplate("fshort", input, "Bearer caller")
+
+	if !errors.Is(err, lib.ErrForbidden) {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	if rec.find(http.MethodDelete, "/odata/templates('t1')") == nil || rec.find(http.MethodDelete, "/odata/data('d1')") == nil {
+		t.Error("the template or its data was left behind")
+	}
+}
+
+func TestUpdateTemplateRenamesTheDescriptionAssetWithTheTemplate(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
+		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/templates":         {http.StatusOK, noEntities},
+		"GET /odata/assets":            {http.StatusOK, storedDescription},
+		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
+		"PATCH /odata/data('d1')":      {http.StatusNoContent, ``},
+		"PATCH /odata/assets('a1')":    {http.StatusNoContent, ``},
+	})
+	input := sampleInput()
+	input.Description = "neu"
+
+	if _, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller"); err != nil {
+		t.Fatal(err)
+	}
+
+	patch := rec.find(http.MethodPatch, "/odata/assets('a1')")
+	if patch == nil {
+		t.Fatal("the description asset was not changed")
+	}
+	if patch.Body["name"] != "Verbrauch.description.txt" || patch.Body["content"] != b64Text("neu") {
+		t.Errorf("asset patch = %v, want the new name and content", patch.Body)
+	}
+	if len(rec.all(http.MethodPost, "/odata/assets")) != 0 {
+		t.Error("a second asset was created next to the renamed one")
+	}
+}
+
+func TestUpdateTemplateCreatesADescriptionTheTemplateDidNotHave(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
+		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/templates":         {http.StatusOK, noEntities},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
+		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
+		"PATCH /odata/data('d1')":      {http.StatusNoContent, ``},
+		"POST /odata/assets":           {http.StatusCreated, `{"_id":"a2"}`},
+	})
+	input := sampleInput()
+	input.Description = "neu"
+
+	if _, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller"); err != nil {
+		t.Fatal(err)
+	}
+
+	asset := rec.find(http.MethodPost, "/odata/assets")
+	if asset == nil || asset.Body["name"] != "Verbrauch.description.txt" {
+		t.Errorf("asset call = %+v, want a new description asset", asset)
+	}
+}
+
+func TestUpdateTemplateWithAnEmptyDescriptionDeletesTheAsset(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
+		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/templates":         {http.StatusOK, noEntities},
+		"GET /odata/assets":            {http.StatusOK, storedDescription},
+		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
+		"PATCH /odata/data('d1')":      {http.StatusNoContent, ``},
+		"DELETE /odata/assets('a1')":   {http.StatusNoContent, ``},
+	})
+
+	if _, err := client.UpdateTemplate("fshort", "t1", sampleInput(), "Bearer caller"); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec.find(http.MethodDelete, "/odata/assets('a1')") == nil {
+		t.Error("the description asset was kept although the description is empty")
+	}
+}
+
+func TestUpdateTemplateReportsADescriptionThatCouldNotBeWritten(t *testing.T) {
+	client, _ := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":   {http.StatusOK, storedT1},
+		"GET /odata/data":              {http.StatusOK, storedData},
+		"GET /odata/templates":         {http.StatusOK, noEntities},
+		"GET /odata/assets":            {http.StatusOK, storedDescription},
+		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
+		"PATCH /odata/data('d1')":      {http.StatusNoContent, ``},
+		"PATCH /odata/assets('a1')":    {http.StatusForbidden, `{"error":{"message":"Permission denied"}}`},
+	})
+	input := sampleInput()
+	input.Description = "neu"
+
+	_, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller")
+
+	if !errors.Is(err, lib.ErrForbidden) {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+}
+
+func TestDeleteTemplateRemovesItsDescriptionAsset(t *testing.T) {
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":    {http.StatusOK, storedT1},
+		"GET /odata/data":               {http.StatusOK, storedData},
+		"GET /odata/assets":             {http.StatusOK, storedDescription},
+		"DELETE /odata/templates('t1')": {http.StatusNoContent, ``},
+		"DELETE /odata/data('d1')":      {http.StatusNoContent, ``},
+		"DELETE /odata/assets('a1')":    {http.StatusNoContent, ``},
+	})
+
+	if err := client.DeleteTemplate("fshort", "t1", "Bearer caller"); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec.find(http.MethodDelete, "/odata/assets('a1')") == nil {
+		t.Error("the description asset was left behind")
+	}
+}
+
+func TestDeleteTemplateAcceptsADescriptionAssetThatIsAlreadyGone(t *testing.T) {
+	client, _ := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":    {http.StatusOK, storedT1},
+		"GET /odata/data":               {http.StatusOK, storedData},
+		"GET /odata/assets":             {http.StatusOK, storedDescription},
+		"DELETE /odata/templates('t1')": {http.StatusNoContent, ``},
+		"DELETE /odata/data('d1')":      {http.StatusNoContent, ``},
+		"DELETE /odata/assets('a1')":    {http.StatusNotFound, `{"error":{"message":"not found"}}`},
+	})
+
+	if err := client.DeleteTemplate("fshort", "t1", "Bearer caller"); err != nil {
+		t.Errorf("err = %v, want nil for an asset that is already gone", err)
+	}
 }

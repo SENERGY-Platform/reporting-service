@@ -36,8 +36,11 @@ var ErrUnauthorized = errors.New("report engine rejected the token")
 type Template struct {
 	Name string `json:"name,omitempty"`
 	Id   string `json:"id,omitempty"`
-	Data Data   `json:"data,omitempty"`
-	Type string `json:"type,omitempty"`
+	// Description says in one or two sentences what the template is for. It is stored
+	// as an asset next to the template, since a jsreport template has no such field.
+	Description string `json:"description,omitempty"`
+	Data        Data   `json:"data,omitempty"`
+	Type        string `json:"type,omitempty"`
 	// Helpers is the author's handlebars helpers of a template written through
 	// /templates, without the fixed set the service puts in front of them.
 	Helpers string `json:"helpers,omitempty"`

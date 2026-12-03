@@ -17,6 +17,7 @@
 package jsreport
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,8 +207,16 @@ func (j *Client) CreateTemplate(folderShortId string, input lib.TemplateInput, a
 	if err = json.Unmarshal(raw, &created); err != nil {
 		return
 	}
+	if input.Description != "" {
+		if err = j.writeDescription("", folderShortId, input.Name, input.Description, authString); err != nil {
+			// a create that fails must leave nothing behind: a template kept without the
+			// description the author asked for would make the retry run into its name
+			err = j.withCleanup(err, j.remove("templates", created.Id, authString), "the template "+created.Id)
+			return template, j.withCleanup(err, j.remove("data", createdData.Id, authString), "its sample data "+createdData.Id)
+		}
+	}
 	created.Helpers = templateHelpersOf(input)
-	return buildTemplate(created, createdData, dataJSON)
+	return buildTemplate(created, createdData, dataJSON, input.Description)
 }
 
 // UpdateTemplate replaces the template and its sample data. Both checks come first,
@@ -235,6 +244,11 @@ func (j *Client) UpdateTemplate(folderShortId string, id string, input lib.Templ
 	if err != nil {
 		return
 	}
+	// looked up before the first write, so that a failing lookup changes nothing
+	oldDescriptionId, err := j.findDescriptionAsset(folderShortId, stored.Name, authString)
+	if err != nil {
+		return
+	}
 	body := templateBody(input)
 	var data Data
 	if !dataOwned {
@@ -255,10 +269,21 @@ func (j *Client) UpdateTemplate(folderShortId string, id string, input lib.Templ
 		}
 		data.Name = dataName(input.Name)
 	}
+	// the template and its data are written by now, so a failure here is reported
+	// with that state instead of undoing it
+	if input.Description == "" {
+		if oldDescriptionId != "" {
+			if err = j.remove("assets", oldDescriptionId, authString); err != nil && !errors.Is(err, lib.ErrNotFound) {
+				return template, fmt.Errorf("template %s updated, its description was not removed: %w", id, err)
+			}
+		}
+	} else if err = j.writeDescription(oldDescriptionId, folderShortId, input.Name, input.Description, authString); err != nil {
+		return template, fmt.Errorf("template %s updated, its description was not: %w", id, err)
+	}
 	stored.Name = input.Name
 	stored.Recipe = input.Recipe
 	stored.Helpers = templateHelpersOf(input)
-	return buildTemplate(stored, data, dataJSON)
+	return buildTemplate(stored, data, dataJSON, input.Description)
 }
 
 // DeleteTemplate removes a template in the folder and then its sample data, which
@@ -272,16 +297,71 @@ func (j *Client) DeleteTemplate(folderShortId string, id string, authString stri
 	if err != nil {
 		return err
 	}
+	descriptionId, err := j.findDescriptionAsset(folderShortId, stored.Name, authString)
+	if err != nil {
+		return err
+	}
 	if err = j.remove("templates", id, authString); err != nil {
 		return err
 	}
-	if data.Id == "" || data.Folder.ShortId != folderShortId {
-		return nil
+	if data.Id != "" && data.Folder.ShortId == folderShortId {
+		if err = j.remove("data", data.Id, authString); err != nil && !errors.Is(err, lib.ErrNotFound) {
+			return fmt.Errorf("template %s deleted, its sample data was not: %w", id, err)
+		}
 	}
-	if err = j.remove("data", data.Id, authString); err != nil && !errors.Is(err, lib.ErrNotFound) {
-		return fmt.Errorf("template %s deleted, its sample data was not: %w", id, err)
+	if descriptionId != "" {
+		if err = j.remove("assets", descriptionId, authString); err != nil && !errors.Is(err, lib.ErrNotFound) {
+			return fmt.Errorf("template %s deleted, its description was not: %w", id, err)
+		}
 	}
 	return nil
+}
+
+// findDescriptionAsset returns the id of the description asset of the template with
+// the given name in the folder, empty if it has none.
+func (j *Client) findDescriptionAsset(folderShortId string, templateName string, authString string) (string, error) {
+	filter := "name eq " + odataQuote(descriptionAssetName(templateName)) + " and folder/shortid eq " + odataQuote(folderShortId)
+	response, err := j.HttpClient.R().SetHeader("Authorization", authString).
+		Get(j.BaseUrl + "/odata/assets?$select=name,folder&$filter=" + url.QueryEscape(filter))
+	if err != nil {
+		return "", err
+	}
+	if err = checkWriteResponse(response); err != nil {
+		return "", err
+	}
+	var resp AssetResponse
+	if err = json.Unmarshal(response.Body(), &resp); err != nil {
+		return "", err
+	}
+	for _, asset := range resp.Assets {
+		if asset.Id != "" && asset.Folder.ShortId == folderShortId {
+			return asset.Id, nil
+		}
+	}
+	return "", nil
+}
+
+// writeDescription stores the description of a template. An existing asset is patched,
+// which also renames it after a renamed template, otherwise one is created. A description
+// asset left under the new name by an earlier template is taken over instead of colliding.
+func (j *Client) writeDescription(existingId string, folderShortId string, templateName string, description string, authString string) error {
+	if existingId == "" {
+		var err error
+		if existingId, err = j.findDescriptionAsset(folderShortId, templateName, authString); err != nil {
+			return err
+		}
+	}
+	content := base64.StdEncoding.EncodeToString([]byte(description))
+	name := descriptionAssetName(templateName)
+	if existingId != "" {
+		return j.patch("assets", existingId, map[string]interface{}{"name": name, "content": content}, authString)
+	}
+	_, err := j.insert("assets", map[string]interface{}{
+		"name":    name,
+		"content": content,
+		"folder":  map[string]string{"shortid": folderShortId},
+	}, authString)
+	return err
 }
 
 // GetTemplateSource reads what a preview of a stored template renders from.
@@ -425,9 +505,10 @@ func (j *Client) withCleanup(err error, cleanupErr error, left string) error {
 	return fmt.Errorf("%w (and %s could not be restored: %v)", err, left, cleanupErr)
 }
 
-func buildTemplate(template Template, data Data, dataJSON string) (result lib.Template, err error) {
+func buildTemplate(template Template, data Data, dataJSON string, description string) (result lib.Template, err error) {
 	result.Id = template.Id
 	result.Name = template.Name
+	result.Description = description
 	result.Type = TypeMap[template.Recipe]
 	result.Helpers = lib.AuthorTemplateHelpers(template.Helpers)
 	result.Data.Id = data.Id

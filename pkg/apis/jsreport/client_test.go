@@ -17,10 +17,14 @@
 package jsreport
 
 import (
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/SENERGY-Platform/reporting-service/lib"
@@ -214,5 +218,197 @@ func TestCreateReportReadsTheHeadersOfTheCreatedFile(t *testing.T) {
 	}
 	if link != "http://jsreport/reports/f1" {
 		t.Errorf("link = %q, want the permanent link", link)
+	}
+}
+
+// assetStub answers the template list and the two asset reads of a description lookup.
+// Every asset request is recorded as its raw query.
+type assetStub struct {
+	mu          sync.Mutex
+	assetQuery  []string
+	templates   string
+	names       string
+	contentBody func(filter string) (int, string)
+}
+
+func (a *assetStub) client(t *testing.T) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/odata/templates"):
+			_, _ = w.Write([]byte(a.templates))
+		case r.URL.Path == "/odata/assets":
+			a.mu.Lock()
+			a.assetQuery = append(a.assetQuery, r.URL.RawQuery)
+			a.mu.Unlock()
+			if r.URL.Query().Get("$filter") == "" {
+				_, _ = w.Write([]byte(a.names))
+				return
+			}
+			status, body := a.contentBody(r.URL.Query().Get("$filter"))
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		default:
+			w.WriteHeader(http.StatusTeapot)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{BaseUrl: srv.URL, HttpClient: resty.New()}
+}
+
+func b64(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+
+const descriptionTemplates = `{"value":[
+ {"_id":"t1","name":"Alpha","recipe":"chrome-pdf","folder":{"shortid":"f1"}},
+ {"_id":"t2","name":"Beta","recipe":"chrome-pdf","folder":{"shortid":"f1"}},
+ {"_id":"t3","name":"Gamma","recipe":"chrome-pdf","folder":{"shortid":"f1"}}]}`
+
+func TestGetTemplatesAttachesTheDescriptionFromTheAssetNextToIt(t *testing.T) {
+	stub := &assetStub{
+		templates: descriptionTemplates,
+		// Gamma's asset lies in another folder, the script is no description at all
+		names: `{"value":[
+ {"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"}},
+ {"_id":"a3","name":"Gamma.description.txt","folder":{"shortid":"other"}},
+ {"_id":"a9","name":"big.js","folder":{"shortid":"f1"}}]}`,
+		// answers for every id it is asked for, as jsreport would
+		contentBody: func(filter string) (int, string) {
+			// Gamma's asset always comes back, as jsreport answers a name filter with the
+			// entities of every folder the caller may read
+			found := []string{`{"_id":"a3","name":"Gamma.description.txt","folder":{"shortid":"other"},"content":"` + b64("falsch") + `"}`}
+			if strings.Contains(filter, "Alpha.description.txt") {
+				found = append(found, `{"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"},"content":"`+b64("Zählt den Verbrauch")+`"}`)
+			}
+			return http.StatusOK, `{"value":[` + strings.Join(found, ",") + `]}`
+		},
+	}
+
+	templates, err := stub.client(t).GetTemplates("Bearer t")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{templates[0].Description, templates[1].Description, templates[2].Description}
+	want := []string{"Zählt den Verbrauch", "", ""}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("description of template %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// A script asset of more than 500 KB lies in the standard folder, so no request may
+// read the content of assets it did not pick by id.
+func TestGetTemplatesNeverReadsTheContentOfAllAssets(t *testing.T) {
+	stub := &assetStub{
+		templates: descriptionTemplates,
+		names: `{"value":[
+ {"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"}},
+ {"_id":"a3","name":"Other.description.txt","folder":{"shortid":"f1"}},
+ {"_id":"a9","name":"big.js","folder":{"shortid":"f1"}}]}`,
+		contentBody: func(string) (int, string) { return http.StatusOK, `{"value":[]}` },
+	}
+
+	if _, err := stub.client(t).GetTemplates("Bearer t"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(stub.assetQuery) != 2 {
+		t.Fatalf("asset queries = %v, want the name listing and one content request", stub.assetQuery)
+	}
+	for _, raw := range stub.assetQuery {
+		query, _ := url.ParseQuery(raw)
+		if strings.Contains(query.Get("$select"), "content") {
+			if filter := query.Get("$filter"); !strings.Contains(filter, "Alpha.description.txt") ||
+				strings.Contains(filter, "big.js") || strings.Contains(filter, "Other.description.txt") {
+				t.Errorf("content was read with filter %q, want only the description asset", filter)
+			}
+		}
+	}
+}
+
+func TestGetTemplatesFetchesDescriptionsInBatches(t *testing.T) {
+	var names, entries []string
+	for i := 0; i < 120; i++ {
+		names = append(names, fmt.Sprintf(`{"_id":"a%d","name":"T%d.description.txt","folder":{"shortid":"f1"}}`, i, i))
+		entries = append(entries, fmt.Sprintf(`{"_id":"t%d","name":"T%d","recipe":"xlsx","folder":{"shortid":"f1"}}`, i, i))
+	}
+	stub := &assetStub{
+		templates: `{"value":[` + strings.Join(entries, ",") + `]}`,
+		names:     `{"value":[` + strings.Join(names, ",") + `]}`,
+		contentBody: func(filter string) (int, string) {
+			if n := strings.Count(filter, " or ") + 1; n > descriptionBatchSize {
+				t.Errorf("a filter names %d assets, want at most %d", n, descriptionBatchSize)
+			}
+			return http.StatusOK, `{"value":[]}`
+		},
+	}
+
+	if _, err := stub.client(t).GetTemplates("Bearer t"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(stub.assetQuery) != 1+3 {
+		t.Errorf("%d asset queries, want the listing and three batches", len(stub.assetQuery))
+	}
+}
+
+func TestGetTemplatesSurvivesAFailingDescriptionLookup(t *testing.T) {
+	list := `{"value":[{"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"}}]}`
+	cases := map[string]*assetStub{
+		"listing is no json": {
+			names:       `not json`,
+			contentBody: func(string) (int, string) { return http.StatusOK, `{"value":[]}` },
+		},
+		"content is refused": {
+			names:       list,
+			contentBody: func(string) (int, string) { return http.StatusForbidden, `{"error":{"message":"Permission denied"}}` },
+		},
+		"content is no json": {
+			names:       list,
+			contentBody: func(string) (int, string) { return http.StatusOK, `nope` },
+		},
+	}
+	for name, stub := range cases {
+		t.Run(name, func(t *testing.T) {
+			stub.templates = descriptionTemplates
+
+			templates, err := stub.client(t).GetTemplates("Bearer t")
+
+			if err != nil {
+				t.Fatalf("err = %v, want the list without descriptions", err)
+			}
+			if len(templates) != 3 || templates[0].Description != "" {
+				t.Errorf("templates = %+v, want all three without a description", templates)
+			}
+		})
+	}
+}
+
+func TestGetTemplateByIdAttachesTheDescription(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/odata/templates('t1')":
+			_, _ = w.Write([]byte(`{"_id":"t1","name":"Alpha","recipe":"xlsx","data":{"shortid":"d"},"folder":{"shortid":"f1"}}`))
+		case "/odata/data":
+			_, _ = w.Write([]byte(`{"value":[{"_id":"d1","name":"Alpha data","dataJson":"{}"}]}`))
+		case "/odata/assets":
+			if r.URL.Query().Get("$filter") == "" {
+				_, _ = w.Write([]byte(`{"value":[{"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"}}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"value":[{"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"},"content":"` + b64("Eine Tabelle") + `"}]}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := &Client{BaseUrl: srv.URL, HttpClient: resty.New()}
+
+	template, err := client.GetTemplateById("t1", "Bearer t")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if template.Description != "Eine Tabelle" {
+		t.Errorf("description = %q, want %q", template.Description, "Eine Tabelle")
 	}
 }
