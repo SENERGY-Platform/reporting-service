@@ -412,3 +412,67 @@ func TestGetTemplateByIdAttachesTheDescription(t *testing.T) {
 		t.Errorf("description = %q, want %q", template.Description, "Eine Tabelle")
 	}
 }
+
+func TestGetTemplatesAttachesTheTitleFromTheAssetNextToIt(t *testing.T) {
+	stub := &assetStub{
+		templates: descriptionTemplates,
+		// Beta has no title, Gamma's title asset lies in another folder
+		names: `{"value":[
+ {"_id":"a1","name":"Alpha.title.txt","folder":{"shortid":"f1"}},
+ {"_id":"a3","name":"Gamma.title.txt","folder":{"shortid":"other"}}]}`,
+		contentBody: func(filter string) (int, string) {
+			found := []string{`{"_id":"a3","name":"Gamma.title.txt","folder":{"shortid":"other"},"content":"` + b64("falsch") + `"}`}
+			if strings.Contains(filter, "Alpha.title.txt") {
+				found = append(found, `{"_id":"a1","name":"Alpha.title.txt","folder":{"shortid":"f1"},"content":"`+b64("Gerätezustand")+`"}`)
+			}
+			return http.StatusOK, `{"value":[` + strings.Join(found, ",") + `]}`
+		},
+	}
+
+	templates, err := stub.client(t).GetTemplates("Bearer t")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{templates[0].Title, templates[1].Title, templates[2].Title}
+	want := []string{"Gerätezustand", "", ""}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("title of template %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if templates[0].Name != "Alpha" {
+		t.Errorf("name = %q, want the identifier to stay", templates[0].Name)
+	}
+}
+
+func TestGetTemplatesReadsDescriptionAndTitleWithOneContentRequest(t *testing.T) {
+	stub := &assetStub{
+		templates: descriptionTemplates,
+		names: `{"value":[
+ {"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"}},
+ {"_id":"a2","name":"Alpha.title.txt","folder":{"shortid":"f1"}},
+ {"_id":"a3","name":"Beta.title.txt","folder":{"shortid":"f1"}}]}`,
+		contentBody: func(filter string) (int, string) {
+			return http.StatusOK, `{"value":[
+ {"_id":"a1","name":"Alpha.description.txt","folder":{"shortid":"f1"},"content":"` + b64("Zählt den Verbrauch") + `"},
+ {"_id":"a2","name":"Alpha.title.txt","folder":{"shortid":"f1"},"content":"` + b64("Verbrauch") + `"},
+ {"_id":"a3","name":"Beta.title.txt","folder":{"shortid":"f1"},"content":"` + b64("Zustand") + `"}]}`
+		},
+	}
+
+	templates, err := stub.client(t).GetTemplates("Bearer t")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stub.assetQuery) != 2 {
+		t.Errorf("asset queries = %v, want the name listing and one content request", stub.assetQuery)
+	}
+	if templates[0].Description != "Zählt den Verbrauch" || templates[0].Title != "Verbrauch" {
+		t.Errorf("alpha = %+v, want description and title", templates[0])
+	}
+	if templates[1].Description != "" || templates[1].Title != "Zustand" {
+		t.Errorf("beta = %+v, want the title only", templates[1])
+	}
+}

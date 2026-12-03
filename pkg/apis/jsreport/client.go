@@ -91,13 +91,14 @@ func (j *Client) GetTemplates(authString string) (templates []lib.Template, err 
 	for _, jsTemplate := range resp.Templates {
 		targets = append(targets, descriptionKey{name: jsTemplate.Name, folderShortId: jsTemplate.Folder.ShortId})
 	}
-	descriptions := j.loadDescriptions(targets, authString)
+	texts := j.loadTemplateTexts(targets, authString)
 	for _, jsTemplate := range resp.Templates {
 		key := descriptionKey{name: jsTemplate.Name, folderShortId: jsTemplate.Folder.ShortId}
 		templates = append(templates, lib.Template{
 			Id:            jsTemplate.Id,
 			Name:          jsTemplate.Name,
-			Description:   descriptions[key],
+			Description:   texts[key].description,
+			Title:         texts[key].title,
 			Type:          TypeMap[jsTemplate.Recipe],
 			FolderShortId: jsTemplate.Folder.ShortId,
 		})
@@ -107,12 +108,13 @@ func (j *Client) GetTemplates(authString string) (templates []lib.Template, err 
 
 const (
 	descriptionSuffix = ".description.txt"
+	titleSuffix       = ".title.txt"
 	// asset names per request of the second step, which keeps the filter short
 	descriptionBatchSize = 50
 )
 
-// descriptionKey names the asset that holds a template's description: it lies in the
-// template's folder and is called after the template.
+// descriptionKey names a template: its text assets lie in the template's folder and
+// are called after the template.
 type descriptionKey struct {
 	name          string
 	folderShortId string
@@ -122,17 +124,27 @@ func descriptionAssetName(templateName string) string {
 	return templateName + descriptionSuffix
 }
 
-// loadDescriptions reads the descriptions of the given templates. It lists only the
-// names of all assets and fetches the content of the matching description assets,
+// templateTexts are the texts a template carries in assets next to it.
+type templateTexts struct {
+	description string
+	title       string
+}
+
+// loadTemplateTexts reads description and title of the given templates. It lists only
+// the names of all assets and fetches the content of the matching ones in one pass,
 // because the assets include large scripts that must not be read on every call.
-// A failure leaves the descriptions out instead of failing, because a template list
-// that every reader needs must not fail over the extra lookup.
-func (j *Client) loadDescriptions(targets []descriptionKey, authString string) map[descriptionKey]string {
-	wanted := make(map[descriptionKey]bool, len(targets))
+// Both are read only. A title asset is written by the report-sync alone, an author
+// names an own template directly, so the name is already what a reader sees.
+// A failure leaves the texts out instead of failing, because a template list that
+// every reader needs must not fail over the extra lookup.
+func (j *Client) loadTemplateTexts(targets []descriptionKey, authString string) map[descriptionKey]templateTexts {
+	wanted := make(map[descriptionKey]bool, 2*len(targets))
 	for _, target := range targets {
-		wanted[descriptionKey{name: descriptionAssetName(target.name), folderShortId: target.folderShortId}] = true
+		for _, suffix := range []string{descriptionSuffix, titleSuffix} {
+			wanted[descriptionKey{name: target.name + suffix, folderShortId: target.folderShortId}] = true
+		}
 	}
-	if len(wanted) == 0 {
+	if len(targets) == 0 {
 		return nil
 	}
 	response, err := j.HttpClient.R().SetHeader("Authorization", authString).Get(j.BaseUrl + "/odata/assets?$select=name,folder")
@@ -149,7 +161,10 @@ func (j *Client) loadDescriptions(targets []descriptionKey, authString string) m
 	var names []string
 	seen := map[string]bool{}
 	for _, asset := range listed.Assets {
-		if asset.Id == "" || seen[asset.Name] || !strings.HasSuffix(asset.Name, descriptionSuffix) {
+		if asset.Id == "" || seen[asset.Name] {
+			continue
+		}
+		if !strings.HasSuffix(asset.Name, descriptionSuffix) && !strings.HasSuffix(asset.Name, titleSuffix) {
 			continue
 		}
 		if !wanted[descriptionKey{name: asset.Name, folderShortId: asset.Folder.ShortId}] {
@@ -158,7 +173,7 @@ func (j *Client) loadDescriptions(targets []descriptionKey, authString string) m
 		seen[asset.Name] = true
 		names = append(names, asset.Name)
 	}
-	descriptions := map[descriptionKey]string{}
+	texts := map[descriptionKey]templateTexts{}
 	for start := 0; start < len(names); start += descriptionBatchSize {
 		batch := names[start:min(start+descriptionBatchSize, len(names))]
 		conditions := make([]string, len(batch))
@@ -179,11 +194,21 @@ func (j *Client) loadDescriptions(targets []descriptionKey, authString string) m
 			if err != nil {
 				continue
 			}
-			key := descriptionKey{name: strings.TrimSuffix(asset.Name, descriptionSuffix), folderShortId: asset.Folder.ShortId}
-			descriptions[key] = string(text)
+			switch {
+			case strings.HasSuffix(asset.Name, descriptionSuffix):
+				key := descriptionKey{name: strings.TrimSuffix(asset.Name, descriptionSuffix), folderShortId: asset.Folder.ShortId}
+				entry := texts[key]
+				entry.description = string(text)
+				texts[key] = entry
+			case strings.HasSuffix(asset.Name, titleSuffix):
+				key := descriptionKey{name: strings.TrimSuffix(asset.Name, titleSuffix), folderShortId: asset.Folder.ShortId}
+				entry := texts[key]
+				entry.title = string(text)
+				texts[key] = entry
+			}
 		}
 	}
-	return descriptions
+	return texts
 }
 
 func (j *Client) GetTemplateById(templateId string, authString string) (template lib.Template, err error) {
@@ -211,7 +236,9 @@ func (j *Client) GetTemplateById(templateId string, authString string) (template
 	template.Type = TypeMap[resp.Recipe]
 	template.Helpers = lib.AuthorTemplateHelpers(resp.Helpers)
 	key := descriptionKey{name: resp.Name, folderShortId: resp.Folder.ShortId}
-	template.Description = j.loadDescriptions([]descriptionKey{key}, authString)[key]
+	texts := j.loadTemplateTexts([]descriptionKey{key}, authString)[key]
+	template.Description = texts.description
+	template.Title = texts.title
 
 	template.Data.Id = jsData.Id
 	template.Data.Name = jsData.Name

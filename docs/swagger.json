@@ -1106,6 +1106,10 @@
                     "description": "Own reports that the template lies in the caller's own template folder, so the\ncaller may change and delete it. Every template is a standard template while\nwriting templates is not configured.",
                     "type": "boolean"
                 },
+                "title": {
+                    "description": "Title is the name a reader sees. The Name stays the identifier the engine and\nthe stored reports use, so a template can be renamed for readers without\nbreaking either. It is read from an asset that only the report-sync writes.",
+                    "type": "string"
+                },
                 "type": {
                     "type": "string"
                 }
