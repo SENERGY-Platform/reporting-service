@@ -262,6 +262,25 @@ func TestConfigJSONMasksTheKeycloakClientSecret(t *testing.T) {
 	}
 }
 
+// main logs the whole config as JSON at startup, and the mail url carries the
+// credentials of the mail server in its userinfo part.
+func TestConfigJSONMasksTheMailUrl(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"mail": {"mailpit_url": "smtp://bote:h0rchp0sten@mail.example:587"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sb_util.ToJsonStr(cfg); strings.Contains(s, "h0rchp0sten") {
+		t.Errorf("config JSON leaks the mail credentials: %s", s)
+	}
+	if cfg.Mail.MailpitUrl.Value() != "smtp://bote:h0rchp0sten@mail.example:587" {
+		t.Errorf("mail url from the file = %q", cfg.Mail.MailpitUrl.Value())
+	}
+}
+
 func TestNewReadsKeycloakClientSecretFromTheEnvironment(t *testing.T) {
 	t.Setenv("KEYCLOAK_CLIENT_SECRET", "s3cr3t-from-env")
 	cfg, err := New("")

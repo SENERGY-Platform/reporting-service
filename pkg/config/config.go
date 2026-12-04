@@ -74,10 +74,10 @@ type KeycloakConfig struct {
 }
 
 type MailConfig struct {
-	MailpitUrl string `json:"mailpit_url" env_var:"MAILPIT_URL"`
-	From       string `json:"from" env_var:"EMAIL_FROM"`
-	Subject    string `json:"subject" env_var:"EMAIL_SUBJECT"`
-	Text       string `json:"text" env_var:"EMAIL_TEXT"`
+	MailpitUrl sb_config_types.Secret `json:"mailpit_url" env_var:"MAILPIT_URL"`
+	From       string                 `json:"from" env_var:"EMAIL_FROM"`
+	Subject    string                 `json:"subject" env_var:"EMAIL_SUBJECT"`
+	Text       string                 `json:"text" env_var:"EMAIL_TEXT"`
 }
 
 type Config struct {

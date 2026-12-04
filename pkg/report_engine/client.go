@@ -1016,7 +1016,7 @@ func (r *Client) EmailReport(reportFileId string, report lib.Report, token strin
 		Text:    text,
 		HTML:    report.EmailHTML,
 	}
-	_, err = email.Send(r.Config.Mail.MailpitUrl)
+	_, err = email.Send(r.Config.Mail.MailpitUrl.Value())
 	if err != nil {
 		return false, err
 	}
