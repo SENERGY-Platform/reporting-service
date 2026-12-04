@@ -74,7 +74,11 @@ download and sends nothing, however many addresses the report carries in
 `EmailReceivers`. There is no "send now".
 
 The mail itself goes out as BCC to those addresses, from the configured sender,
-with the file attached.
+with the file attached. `AttachmentName` builds that attachment's name from the
+report's own name and the day of the run, in `lib.DefaultTimeZone` rather than
+the server's zone, so a run shortly after midnight is not dated to the day
+before. Up to v1.13.0 the name was the render engine's file id, which told the
+recipient nothing and sorted by chance in a folder.
 
 ## A scheduled run acts as the owner
 
