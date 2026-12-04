@@ -17,6 +17,7 @@
 package report_engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -87,5 +88,37 @@ func TestHasAttributeWithKey(t *testing.T) {
 	}
 	if hasAttributeWithKey(nil, "shared/nickname") {
 		t.Error("hasAttributeWithKey found a key in a nil slice")
+	}
+}
+
+func TestAttachmentName(t *testing.T) {
+	at := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	// 23:30 UTC on the 7th is already the 8th in Berlin, and that is the day the reader counts.
+	t.Run("dates the file in the zone the reader lives in", func(t *testing.T) {
+		got := AttachmentName("Bericht", "pdf", time.Date(2026, 12, 7, 23, 30, 0, 0, time.UTC))
+		if got != "Bericht_2026-12-08.pdf" {
+			t.Errorf("AttachmentName at 23:30 UTC = %q, want %q", got, "Bericht_2026-12-08.pdf")
+		}
+	})
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"writes the report name and the day", "Messtechnik Wartung", "Messtechnik-Wartung_2026-12-08.pdf"},
+		{"spells out umlauts", "Wärmebericht Süd", "Waermebericht-Sued_2026-12-08.pdf"},
+		{"keeps digits, dash and underscore", "KW-49_2026", "KW-49_2026_2026-12-08.pdf"},
+		{"writes a run of separators as one dash", "Strom / Gas  (Halle)", "Strom-Gas-Halle_2026-12-08.pdf"},
+		{"drops a path separator instead of nesting", "../etc/passwd", "etc-passwd_2026-12-08.pdf"},
+		{"falls back when nothing is left", "///", "report_2026-12-08.pdf"},
+		{"falls back on an empty name", "", "report_2026-12-08.pdf"},
+		{"cuts a long name without ending on a dash", strings.Repeat("ab ", 30), strings.TrimSuffix(strings.Repeat("ab-", 20), "-") + "_2026-12-08.pdf"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := AttachmentName(c.in, "pdf", at); got != c.want {
+				t.Errorf("AttachmentName(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
 	}
 }

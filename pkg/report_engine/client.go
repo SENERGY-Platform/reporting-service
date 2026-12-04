@@ -1131,7 +1131,7 @@ func (r *Client) EmailReport(reportFileId string, report lib.Report, token strin
 		}{{
 			Content:     base64.StdEncoding.EncodeToString(b),
 			ContentType: contentType,
-			Filename:    reportFileId + "." + fileTypeExtension,
+			Filename:    AttachmentName(report.Name, fileTypeExtension, time.Now()),
 		}},
 		Subject: subject,
 		Text:    text,

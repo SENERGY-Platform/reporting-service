@@ -19,9 +19,20 @@ package report_engine
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	snrgyModels "github.com/SENERGY-Platform/models/go/models"
+	"github.com/SENERGY-Platform/reporting-service/lib"
+)
+
+// attachmentNameMaxLength keeps the name short enough that a mail client still shows it whole.
+const attachmentNameMaxLength = 60
+
+// umlauts are spelled out rather than dropped, a "Wrmebericht" reads worse than a longer name.
+var umlauts = strings.NewReplacer(
+	"ä", "ae", "ö", "oe", "ü", "ue",
+	"Ä", "Ae", "Ö", "Oe", "Ü", "Ue", "ß", "ss",
 )
 
 func ParseDuration(s string) (time.Duration, error) {
@@ -90,4 +101,43 @@ func hasAttributeWithKey(attributes []snrgyModels.Attribute, key string) bool {
 		}
 	}
 	return false
+}
+
+// AttachmentName is what the recipient of a report sees in their mail. The engine's file id,
+// which the attachment used to carry, says nothing about the report and sorts by chance in a
+// folder, so the report's own name and the day of the run take its place.
+func AttachmentName(reportName string, extension string, at time.Time) string {
+	// The day the recipient is living in, not the server's. A run shortly after midnight would
+	// otherwise date the report to the day before, in the zone the figures already use.
+	if loc, err := time.LoadLocation(lib.DefaultTimeZone); err == nil {
+		at = at.In(loc)
+	}
+	name := fileNameOf(reportName)
+	if name == "" {
+		name = "report"
+	}
+	return name + "_" + at.Format("2006-01-02") + "." + extension
+}
+
+// fileNameOf cuts a report name down to the characters mail clients, Windows and the shell all
+// carry. Everything else becomes a single dash, so a name stays one word per word.
+func fileNameOf(name string) string {
+	var b strings.Builder
+	last := rune(0)
+	for _, r := range umlauts.Replace(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+			last = r
+		case last != '-':
+			b.WriteRune('-')
+			last = '-'
+		}
+	}
+	// Every rune left is ASCII, so the cut cannot land inside a character.
+	out := strings.Trim(b.String(), "-_")
+	if len(out) > attachmentNameMaxLength {
+		out = strings.Trim(out[:attachmentNameMaxLength], "-_")
+	}
+	return out
 }
