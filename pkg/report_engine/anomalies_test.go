@@ -95,7 +95,7 @@ func TestAnomalyQueryWithoutLastFails(t *testing.T) {
 }
 
 func TestAnomalyQueryWithoutUrlFailsOnlyWithAnAnomalyQuery(t *testing.T) {
-	client := NewClient(nil, &config.Config{})
+	client := NewClient(nil, &config.Config{}, newPermissionsStub())
 	if client.Anomalies != nil {
 		t.Fatal("the anomaly client must be off without ANOMALY_DETECTION_URL")
 	}
@@ -108,7 +108,7 @@ func TestAnomalyQueryWithoutUrlFailsOnlyWithAnAnomalyQuery(t *testing.T) {
 	if err != nil || got["x"] != "v" {
 		t.Errorf("a report without anomalyQuery must run: %v, %v", got, err)
 	}
-	withUrl := NewClient(nil, &config.Config{AnomalyDetection: config.AnomalyDetectionConfig{Url: "http://gateway/anomaly-detection"}})
+	withUrl := NewClient(nil, &config.Config{AnomalyDetection: config.AnomalyDetectionConfig{Url: "http://gateway/anomaly-detection"}}, newPermissionsStub())
 	if withUrl.Anomalies == nil {
 		t.Error("the anomaly client is missing although the url is set")
 	}

@@ -105,18 +105,25 @@ func testServer(t *testing.T) *gin.Engine {
 
 func testServerWithDriver(t *testing.T, driver report_engine.ReportingDriver) *gin.Engine {
 	t.Helper()
+	engine, _ := testServerWithPermissions(t, driver)
+	return engine
+}
+
+func testServerWithPermissions(t *testing.T, driver report_engine.ReportingDriver) (*gin.Engine, *permissionsStub) {
+	t.Helper()
 	requireMongo(t)
+	permissions := newPermissionsStub()
 	client := report_engine.NewClient(driver, &config.Config{
 		SchedulerTickerDuration: "1m",
 		ReportJobWorkers:        1,
 		ReportJobStaleAfter:     "2m",
 		ReportJobRetention:      "168h",
-	})
+	}, permissions)
 	engine, err := CreateServer(&config.Config{ServerPort: 8080}, client)
 	if err != nil {
 		t.Fatalf("could not create server: %v", err)
 	}
-	return engine
+	return engine, permissions
 }
 
 func bearer(userId string) string {
@@ -352,5 +359,88 @@ func TestReportEndpointsRequireIdentity(t *testing.T) {
 	rec := do(t, engine, http.MethodPost, "/report/create", `{"name":"a"}`, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("POST /report/create without identity gave %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+// A report the caller holds nothing on and a permission entry whose report is gone are
+// two different answers. Both used to be a 500, which tells a client only to retry. An
+// id without an entry is a refusal and not a 404: the permissions answer first and the
+// document is never read, which also keeps the answer from saying whether it exists.
+func TestReportFailuresKeepTheirStatus(t *testing.T) {
+	cases := map[string]struct {
+		method, id string
+		// permitted gives the id a permission entry, the way a stored report has one.
+		permitted bool
+		want      int
+		message   string
+	}{
+		"read without permission":            {method: http.MethodGet, id: "denied", permitted: true, want: http.StatusForbidden, message: MessageReportAccessDenied},
+		"delete without permission":          {method: http.MethodDelete, id: "denied", permitted: true, want: http.StatusForbidden, message: MessageReportAccessDenied},
+		"read a report without an entry":     {method: http.MethodGet, id: "gone", want: http.StatusForbidden, message: MessageReportAccessDenied},
+		"delete a report without an entry":   {method: http.MethodDelete, id: "gone", want: http.StatusForbidden, message: MessageReportAccessDenied},
+		"read a permission without a report": {method: http.MethodGet, id: "orphan", permitted: true, want: http.StatusNotFound, message: MessageReportNotFound},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			engine, permissions := testServerWithPermissions(t, stubDriver{})
+			if tc.permitted {
+				permissions.grant(report_engine.ReportsTopic, tc.id)
+			}
+			permissions.deny(report_engine.ReportsTopic, "denied")
+
+			rec := do(t, engine, tc.method, "/report/"+tc.id, "", "u1")
+
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d body %q, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+			if message, _ := decode(t, rec)["error"].(string); message != tc.message {
+				t.Errorf("message = %q, want %q", message, tc.message)
+			}
+		})
+	}
+}
+
+// A refusal names the resource that was asked for. A report endpoint that answered
+// with the template sentence would send a client looking for a template it never named.
+func TestRefusalsNameTheResourceThatWasAskedFor(t *testing.T) {
+	if MessageReportAccessDenied == MessageAccessDenied {
+		t.Fatalf("report and template refusals both read %q", MessageReportAccessDenied)
+	}
+	reports, reportPermissions := testServerWithPermissions(t, stubDriver{})
+	reportPermissions.grant(report_engine.ReportsTopic, "denied")
+	reportPermissions.deny(report_engine.ReportsTopic, "denied")
+
+	report := do(t, reports, http.MethodGet, "/report/denied", "", "u1")
+	if message, _ := decode(t, report)["error"].(string); message != MessageReportAccessDenied {
+		t.Errorf("report refusal = %q, want %q", message, MessageReportAccessDenied)
+	}
+
+	templates, templatePermissions := authoringServerWithPermissions(t, &authoringDriver{}, configured())
+	templatePermissions.grant(report_engine.TemplatesTopic, "t1")
+	templatePermissions.deny(report_engine.TemplatesTopic, "t1")
+
+	template := do(t, templates, http.MethodGet, "/templates/preview/t1", "", "u1")
+	if message, _ := decode(t, template)["error"].(string); message != MessageAccessDenied {
+		t.Errorf("template refusal = %q body %q, want %q", message, template.Body.String(), MessageAccessDenied)
+	}
+}
+
+// A file that the report does not carry is answered as a missing file. The same
+// branch used to say "template not found", which sent a client looking for a
+// template it never asked about.
+func TestAMissingReportFileIsNamedAsAFile(t *testing.T) {
+	if MessageReportFileNotFound == MessageTemplateNotFound {
+		t.Fatalf("file and template refusals both read %q", MessageReportFileNotFound)
+	}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+
+	failed(c, "could not read the report file", fmt.Errorf("%w: report file f1", lib.ErrReportFileNotFound))
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d body %q, want %d", rec.Code, rec.Body.String(), http.StatusNotFound)
+	}
+	if message, _ := decode(t, rec)["error"].(string); message != MessageReportFileNotFound {
+		t.Errorf("message = %q, want %q", message, MessageReportFileNotFound)
 	}
 }

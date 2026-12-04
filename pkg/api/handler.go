@@ -26,22 +26,35 @@ import (
 	"github.com/SENERGY-Platform/reporting-service/pkg/report_engine"
 	"github.com/SENERGY-Platform/reporting-service/pkg/util"
 	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
-// failed answers a request that could not be served. A token the report engine
+// failed answers a report request that could not be served. A token the report engine
 // rejected gets its own status, because that is a configuration problem a client
-// can act on rather than a generic failure it can only retry.
+// can act on rather than a generic failure it can only retry. A resource the caller
+// holds no permission on is a 403, so a client can tell it from a failure to retry.
+// The template endpoints answer through templateFailed, so that each endpoint names
+// the kind of resource it was asked for.
 func failed(c *gin.Context, message string, err error) {
 	util.Logger.Error(message, "error", err)
-	if errors.Is(err, lib.ErrUnauthorized) {
+	switch {
+	case errors.Is(err, lib.ErrUnauthorized):
 		c.JSON(http.StatusUnauthorized, gin.H{"error": MessageUnauthorized})
-		return
-	}
-	if errors.Is(err, lib.ErrNotFound) {
+	case errors.Is(err, lib.ErrAccessDenied):
+		c.JSON(http.StatusForbidden, gin.H{"error": MessageReportAccessDenied})
+	case errors.Is(err, lib.ErrTemplateFolderAccess):
+		// The report engine answered that the caller may not list the template folder.
+		// That is a refusal and not a failure of this service, so it is not a 500.
+		c.JSON(http.StatusForbidden, gin.H{"error": MessageTemplateFolder})
+	case errors.Is(err, lib.ErrReportFileNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": MessageReportFileNotFound})
+	case errors.Is(err, lib.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": MessageTemplateNotFound})
-		return
+	case errors.Is(err, mongo.ErrNoDocuments):
+		c.JSON(http.StatusNotFound, gin.H{"error": MessageReportNotFound})
+	default:
+		_ = c.Error(errors.New(MessageSomethingWrong))
 	}
-	_ = c.Error(errors.New(MessageSomethingWrong))
 }
 
 // getTemplates godoc
@@ -57,7 +70,7 @@ func getTemplates(reportingClient report_engine.Client) (string, string, gin.Han
 	return http.MethodGet, "/templates", func(c *gin.Context) {
 		templates, err := reportingClient.GetTemplates(c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			failed(c, "could not get templates", err)
+			templateFailed(c, "could not get templates", MessageForbidden, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -82,7 +95,7 @@ func getTemplate(reportingClient report_engine.Client) (string, string, gin.Hand
 		id := c.Param("id")
 		template, err := reportingClient.GetTemplateById(id, c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			failed(c, "could not get template "+id, err)
+			templateFailed(c, "could not get template "+id, MessageForbidden, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -112,7 +125,7 @@ func getTemplatePreview(reportingClient report_engine.Client) (string, string, g
 		defer leave()
 		content, contentType, _, err := reportingClient.GetTemplatePreviewById(id, c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			failed(c, "could not get template preview "+id, err)
+			templateFailed(c, "could not get template preview "+id, MessageForbidden, err)
 			return
 		}
 		c.Data(http.StatusOK, contentType, content)
@@ -143,8 +156,7 @@ func postReportCreate(reportingClient report_engine.Client) (string, string, gin
 		}
 		reportId, jobId, err := reportingClient.EnqueueReportFileCreation(request, c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			util.Logger.Error("could not queue report file creation", "error", err)
-			_ = c.Error(errors.New(MessageSomethingWrong))
+			failed(c, "could not queue report file creation", err)
 			return
 		}
 		c.JSON(http.StatusAccepted, gin.H{
@@ -241,8 +253,7 @@ func postReport(reportingClient report_engine.Client) (string, string, gin.Handl
 		}
 		saved, err := reportingClient.SaveReportModel(request, c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			util.Logger.Error("could not save report", "error", err)
-			_ = c.Error(errors.New(MessageSomethingWrong))
+			failed(c, "could not save report", err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"id": saved.Id})
@@ -273,8 +284,7 @@ func putReport(reportingClient report_engine.Client) (string, string, gin.Handle
 		}
 		err := reportingClient.UpdateReportModel(request, c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			util.Logger.Error("could not update report", "error", err)
-			_ = c.Error(errors.New(MessageSomethingWrong))
+			failed(c, "could not update report", err)
 			return
 		}
 		c.Status(http.StatusOK)
@@ -294,8 +304,7 @@ func getReports(reportingClient report_engine.Client) (string, string, gin.Handl
 		args := c.Request.URL.Query()
 		reports, err := reportingClient.GetReportModels(c.GetHeader(HeaderAuthorization), args, false)
 		if err != nil {
-			util.Logger.Error("could not get reports", "error", err)
-			_ = c.Error(errors.New(MessageSomethingWrong))
+			failed(c, "could not get reports", err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -318,8 +327,7 @@ func getReport(reportingClient report_engine.Client) (string, string, gin.Handle
 		id := c.Param("id")
 		report, err := reportingClient.GetReportModel(id, c.GetHeader(HeaderAuthorization))
 		if err != nil {
-			util.Logger.Error("could not get report "+id, "error", err)
-			_ = c.Error(errors.New(MessageSomethingWrong))
+			failed(c, "could not get report "+id, err)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -340,8 +348,7 @@ func deleteReport(reportingClient report_engine.Client) (string, string, gin.Han
 		id := c.Param("id")
 		err := reportingClient.DeleteReport(id, c.GetHeader(HeaderAuthorization), false)
 		if err != nil {
-			util.Logger.Error("could not delete reports", "error", err)
-			_ = c.Error(errors.New(MessageSomethingWrong))
+			failed(c, "could not delete report "+id, err)
 			return
 		}
 		c.Status(http.StatusNoContent)

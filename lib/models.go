@@ -34,6 +34,11 @@ import (
 // reporting driver produced it.
 var ErrUnauthorized = errors.New("report engine rejected the token")
 
+// ErrReportFileNotFound reports that the report does not carry the file that was
+// asked for. It is its own error so a handler does not have to name a template in
+// the answer to a question about a file.
+var ErrReportFileNotFound = errors.New("the report has no such file")
+
 type Template struct {
 	Name string `json:"name,omitempty"`
 	Id   string `json:"id,omitempty"`
@@ -49,12 +54,15 @@ type Template struct {
 	// Helpers is the author's handlebars helpers of a template written through
 	// /templates, without the fixed set the service puts in front of them.
 	Helpers string `json:"helpers,omitempty"`
-	// Own reports that the template lies in the caller's own template folder, so the
-	// caller may change and delete it. Every template is a standard template while
-	// writing templates is not configured.
+	// Own reports that the template lies in the template folder, so it was written
+	// through this service rather than delivered with the platform. Every template is
+	// a standard template while writing templates is not configured.
 	Own bool `json:"own"`
+	// MayAdministrate reports that the caller may delete the template and change who
+	// it is shared with. A standard template is never administrable.
+	MayAdministrate bool `json:"mayAdministrate"`
 	// FolderShortId is the engine folder the template lies in. It only serves to tell
-	// the caller's own templates apart and is left out of the answer.
+	// own templates from standard ones and is left out of the answer.
 	FolderShortId string `json:"-"`
 }
 
@@ -200,21 +208,24 @@ type AnomalyResult struct {
 }
 
 type Report struct {
-	Id             string                  `bson:"_id" json:"id,omitempty"`
-	Name           string                  `json:"name,omitempty"`
-	TemplateName   string                  `json:"templateName,omitempty"`
-	Data           map[string]ReportObject `json:"data,omitempty"`
-	TemplateId     string                  `json:"templateId,omitempty"`
-	UserId         string                  `json:"userId,omitempty"`
-	ReportFiles    []ReportFile            `json:"reportFiles,omitempty"`
-	Cron           string                  `json:"cron,omitempty"`
-	ScheduledFor   *time.Time              `json:"-"` // internal use
-	EmailReceivers []string                `json:"emailReceivers"`
-	EmailSubject   string                  `json:"emailSubject,omitempty"`
-	EmailText      string                  `json:"emailText,omitempty"`
-	EmailHTML      string                  `json:"emailHTML,omitempty"`
-	CreatedAt      time.Time               `json:"createdAt,omitempty"`
-	UpdatedAt      time.Time               `json:"updatedAt,omitempty"`
+	Id           string                  `bson:"_id" json:"id,omitempty"`
+	Name         string                  `json:"name,omitempty"`
+	TemplateName string                  `json:"templateName,omitempty"`
+	Data         map[string]ReportObject `json:"data,omitempty"`
+	TemplateId   string                  `json:"templateId,omitempty"`
+	UserId       string                  `json:"userId,omitempty"`
+	// MayAdministrate reports that the caller may delete the report and change who it
+	// is shared with. It is answered per request and never stored.
+	MayAdministrate bool         `bson:"-" json:"mayAdministrate"`
+	ReportFiles     []ReportFile `json:"reportFiles,omitempty"`
+	Cron            string       `json:"cron,omitempty"`
+	ScheduledFor    *time.Time   `json:"-"` // internal use
+	EmailReceivers  []string     `json:"emailReceivers"`
+	EmailSubject    string       `json:"emailSubject,omitempty"`
+	EmailText       string       `json:"emailText,omitempty"`
+	EmailHTML       string       `json:"emailHTML,omitempty"`
+	CreatedAt       time.Time    `json:"createdAt,omitempty"`
+	UpdatedAt       time.Time    `json:"updatedAt,omitempty"`
 }
 
 type ReportFile struct {

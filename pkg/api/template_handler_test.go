@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,18 +40,13 @@ import (
 type authoringDriver struct {
 	stubDriver
 	folder      string
-	parent      string
-	group       string
-	subErr      error
 	createdIn   string
-	templateIn  map[string]string
 	created     []lib.TemplateInput
 	folderErr   error
 	createErr   error
 	deleted     []string
 	changeErr   error
 	sourceErr   error
-	updatedIn   string
 	rendered    []lib.PreviewRender
 	renderData  map[string]interface{}
 	source      lib.TemplateSource
@@ -61,10 +57,18 @@ func (d *authoringDriver) FindFolderShortId(name string, _ string) (string, erro
 	d.folder = name
 	return "fshort", d.folderErr
 }
-func (d *authoringDriver) FindSubfolderShortId(parent string, name string, _ string) (string, error) {
-	d.parent = parent
-	d.group = name
-	return "sub-" + name, d.subErr
+func (d *authoringDriver) FindTemplateFolderShortIds(name string, _ string) (string, []string, error) {
+	d.folder = name
+	if d.folderErr != nil {
+		return "", nil, d.folderErr
+	}
+	return "fshort", []string{"fshort"}, nil
+}
+func (d *authoringDriver) TemplateFolderShortId(string, string) (string, error) {
+	return "fshort", nil
+}
+func (d *authoringDriver) TemplateIdsByName(string, []string, string) ([]string, error) {
+	return nil, nil
 }
 func (d *authoringDriver) CreateTemplate(folder string, input lib.TemplateInput, _ string) (lib.Template, error) {
 	if d.createErr != nil {
@@ -74,20 +78,13 @@ func (d *authoringDriver) CreateTemplate(folder string, input lib.TemplateInput,
 	d.created = append(d.created, input)
 	return lib.Template{Id: "t1", Name: input.Name, Type: "PDF"}, nil
 }
-func (d *authoringDriver) UpdateTemplate(folder string, id string, input lib.TemplateInput, _ string) (lib.Template, error) {
-	d.updatedIn = folder
-	if in, ok := d.templateIn[id]; ok && in != folder {
-		return lib.Template{}, fmt.Errorf("%w: template %s", lib.ErrOutsideTemplateFolder, id)
-	}
+func (d *authoringDriver) UpdateTemplate(id string, input lib.TemplateInput, _ string) (lib.Template, error) {
 	if d.changeErr != nil {
 		return lib.Template{}, d.changeErr
 	}
 	return lib.Template{Id: id, Name: input.Name}, nil
 }
-func (d *authoringDriver) DeleteTemplate(folder string, id string, _ string) error {
-	if in, ok := d.templateIn[id]; ok && in != folder {
-		return fmt.Errorf("%w: template %s", lib.ErrOutsideTemplateFolder, id)
-	}
+func (d *authoringDriver) DeleteTemplate(id string, _ string) error {
 	if d.changeErr != nil {
 		return d.changeErr
 	}
@@ -112,21 +109,27 @@ const testAuthorRole = "template-author"
 // authoringServer needs no database: the template endpoints never touch it.
 func authoringServer(t *testing.T, driver report_engine.ReportingDriver, templates config.TemplateConfig) *gin.Engine {
 	t.Helper()
-	client := &report_engine.Client{Driver: driver, Config: &config.Config{Templates: templates}}
+	engine, _ := authoringServerWithPermissions(t, driver, templates)
+	return engine
+}
+
+func authoringServerWithPermissions(t *testing.T, driver report_engine.ReportingDriver, templates config.TemplateConfig) (*gin.Engine, *permissionsStub) {
+	t.Helper()
+	permissions := newPermissionsStub()
+	client := &report_engine.Client{Driver: driver, Config: &config.Config{Templates: templates}, Permissions: permissions}
 	engine, err := CreateServer(&config.Config{ServerPort: 8080}, client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return engine
+	return engine, permissions
 }
 
 func configured() config.TemplateConfig {
-	return config.TemplateConfig{Folder: "custom", AuthorRole: testAuthorRole, GroupClaim: "group"}
+	return config.TemplateConfig{Folder: "custom", AuthorRole: testAuthorRole}
 }
 
-// bearerWithRoles carries the group claim "g1", so the caller has a report group.
 func bearerWithRoles(userId string, roles ...string) string {
-	return bearerWithClaims(map[string]any{"sub": userId, "group": "g1", "realm_access": map[string]any{"roles": roles}})
+	return bearerWithClaims(map[string]any{"sub": userId, "realm_access": map[string]any{"roles": roles}})
 }
 
 func bearerWithClaims(claims map[string]any) string {
@@ -216,7 +219,7 @@ func TestListingTemplatesDoesNotNeedTheRole(t *testing.T) {
 	}
 }
 
-func TestPostTemplateCreatesInTheCallersGroupFolder(t *testing.T) {
+func TestPostTemplatePassesTheInputOn(t *testing.T) {
 	driver := &authoringDriver{}
 	engine := authoringServer(t, driver, configured())
 
@@ -227,9 +230,6 @@ func TestPostTemplateCreatesInTheCallersGroupFolder(t *testing.T) {
 	}
 	if driver.folder != "custom" || len(driver.created) != 1 || driver.created[0].Name != "Verbrauch" {
 		t.Errorf("folder %q, created %+v", driver.folder, driver.created)
-	}
-	if driver.parent != "fshort" || driver.group != "g1" || driver.createdIn != "sub-g1" {
-		t.Errorf("subfolder %q below %q, created in %q, want g1 below the configured folder", driver.group, driver.parent, driver.createdIn)
 	}
 	data, _ := decode(t, rec)["data"].(map[string]any)
 	if data["id"] != "t1" {
@@ -284,65 +284,37 @@ func TestPostTemplateWithAFolderTheCallerCannotReadIsNotAServerError(t *testing.
 	}
 }
 
-func TestPostTemplateWithoutAGroupClaimIsRefused(t *testing.T) {
-	roles := map[string]any{"roles": []string{testAuthorRole}}
-	for name, claims := range map[string]map[string]any{
-		"claim missing": {"sub": "u1", "realm_access": roles},
-		"claim empty":   {"sub": "u1", "group": "  ", "realm_access": roles},
-		"not a string":  {"sub": "u1", "group": []string{"a"}, "realm_access": roles},
-		"other claim":   {"sub": "u1", "org": "g1", "realm_access": roles},
-	} {
-		t.Run(name, func(t *testing.T) {
-			driver := &authoringDriver{}
-			engine := authoringServer(t, driver, configured())
-
-			rec := send(t, engine, http.MethodPost, "/templates", validTemplate, bearerWithClaims(claims))
-
-			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), MessageNoReportGroup) {
-				t.Errorf("status = %d body %q, want 403 %s", rec.Code, rec.Body.String(), MessageNoReportGroup)
-			}
-			if len(driver.created) != 0 || driver.group != "" {
-				t.Errorf("created %+v after looking up %q, want no lookup", driver.created, driver.group)
-			}
-		})
-	}
-}
-
-func TestPostTemplateReadsTheGroupFromTheConfiguredClaim(t *testing.T) {
+// A template is created in the template folder itself and gets a permission entry of
+// its own, which is what the caller is then told it may administrate.
+func TestPostTemplateCreatesInTheTemplateFolderAndWritesItsPermissions(t *testing.T) {
 	driver := &authoringDriver{}
-	cfg := configured()
-	cfg.GroupClaim = "org"
-	engine := authoringServer(t, driver, cfg)
-	token := bearerWithClaims(map[string]any{"sub": "u1", "group": "g1", "org": "acme", "realm_access": map[string]any{"roles": []string{testAuthorRole}}})
-
-	rec := send(t, engine, http.MethodPost, "/templates", validTemplate, token)
-
-	if rec.Code != http.StatusCreated || driver.createdIn != "sub-acme" {
-		t.Errorf("status = %d, created in %q, want sub-acme", rec.Code, driver.createdIn)
-	}
-}
-
-func TestPostTemplateWithoutASubfolderForTheGroupIsNotReadable(t *testing.T) {
-	driver := &authoringDriver{subErr: fmt.Errorf("%w: %q", lib.ErrTemplateFolderAccess, "g1")}
-	engine := authoringServer(t, driver, configured())
+	engine, permissions := authoringServerWithPermissions(t, driver, configured())
 
 	rec := send(t, engine, http.MethodPost, "/templates", validTemplate, bearerWithRoles("u1", testAuthorRole))
 
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), MessageTemplateFolder) {
-		t.Errorf("status = %d body %q, want 403 template folder not readable", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusCreated || driver.createdIn != "fshort" {
+		t.Fatalf("status = %d, created in %q, want fshort", rec.Code, driver.createdIn)
+	}
+	data, _ := decode(t, rec)["data"].(map[string]any)
+	if data["own"] != true || data["mayAdministrate"] != true {
+		t.Errorf("answer = %v, want own and mayAdministrate", data)
+	}
+	if !slices.Contains(permissions.known(report_engine.TemplatesTopic), "t1") {
+		t.Errorf("permissions = %v, want an entry for the new template", permissions.ids)
 	}
 }
 
-func TestChangingATemplateOfAnotherGroupsFolderIsRefused(t *testing.T) {
-	driver := &authoringDriver{templateIn: map[string]string{"t9": "sub-other"}}
-	engine := authoringServer(t, driver, configured())
+func TestChangingATemplateWithoutThePermissionIsRefused(t *testing.T) {
+	driver := &authoringDriver{}
+	engine, permissions := authoringServerWithPermissions(t, driver, configured())
+	permissions.deny(report_engine.TemplatesTopic, "t9")
 	token := bearerWithRoles("u1", testAuthorRole)
 
 	for method, body := range map[string]string{http.MethodPut: validTemplate, http.MethodDelete: ""} {
 		rec := send(t, engine, method, "/templates/t9", body, token)
 
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), MessageOutsideFolder) {
-			t.Errorf("%s status = %d body %q, want 403 %s", method, rec.Code, rec.Body.String(), MessageOutsideFolder)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), MessageAccessDenied) {
+			t.Errorf("%s status = %d body %q, want 403 %s", method, rec.Code, rec.Body.String(), MessageAccessDenied)
 		}
 	}
 	if len(driver.deleted) != 0 {
@@ -377,7 +349,8 @@ func TestPostTemplateTranslatesEngineErrors(t *testing.T) {
 
 func TestPutAndDeleteTemplate(t *testing.T) {
 	driver := &authoringDriver{}
-	engine := authoringServer(t, driver, configured())
+	engine, permissions := authoringServerWithPermissions(t, driver, configured())
+	permissions.grant(report_engine.TemplatesTopic, "t7")
 	token := bearerWithRoles("u1", testAuthorRole)
 
 	put := send(t, engine, http.MethodPut, "/templates/t7", validTemplate, token)
@@ -426,7 +399,8 @@ func TestPreviewRendersAnImageByDefaultAndTheFileWithAsFile(t *testing.T) {
 
 func TestPreviewOfAStoredTemplateLoadsItsSource(t *testing.T) {
 	driver := &authoringDriver{source: lib.TemplateSource{Recipe: "chrome-pdf", Content: "stored", Helpers: "h"}}
-	engine := authoringServer(t, driver, configured())
+	engine, permissions := authoringServerWithPermissions(t, driver, configured())
+	permissions.grant(report_engine.TemplatesTopic, "t1")
 
 	rec := send(t, engine, http.MethodPost, "/templates/preview", `{"templateId":"t1","data":{}}`, bearerWithRoles("u1", testAuthorRole))
 
@@ -492,12 +466,15 @@ func TestForbiddenAnswersNameTheirReason(t *testing.T) {
 		"no write on template":  {http.MethodPut, "/templates/t1", &authoringDriver{changeErr: denied}, bearerWithRoles("u1", testAuthorRole), MessageNoTemplateWrite},
 		"no delete on template": {http.MethodDelete, "/templates/t1", &authoringDriver{changeErr: denied}, bearerWithRoles("u1", testAuthorRole), MessageNoTemplateWrite},
 		"outside the folder":    {http.MethodPut, "/templates/t1", &authoringDriver{changeErr: fmt.Errorf("%w: template t1", lib.ErrOutsideTemplateFolder)}, bearerWithRoles("u1", testAuthorRole), MessageOutsideFolder},
+		"no permission":         {http.MethodPut, "/templates/denied", &authoringDriver{}, bearerWithRoles("u1", testAuthorRole), MessageAccessDenied},
 		"delete outside":        {http.MethodDelete, "/templates/t1", &authoringDriver{changeErr: fmt.Errorf("%w: template t1", lib.ErrOutsideTemplateFolder)}, bearerWithRoles("u1", testAuthorRole), MessageOutsideFolder},
 	}
 	seen := map[string]string{}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			engine := authoringServer(t, tc.driver, configured())
+			engine, permissions := authoringServerWithPermissions(t, tc.driver, configured())
+			permissions.grant(report_engine.TemplatesTopic, "t1")
+			permissions.deny(report_engine.TemplatesTopic, "denied")
 
 			rec := send(t, engine, tc.method, tc.path, validTemplate, tc.token)
 
@@ -516,21 +493,28 @@ func TestForbiddenAnswersNameTheirReason(t *testing.T) {
 	}
 }
 
-func TestUnknownTemplateIsNotFound(t *testing.T) {
+// A template id this service holds no permission entry for is refused before the
+// engine is asked, so the 404 is left to the read, which goes through the engine and
+// has nothing to check against until the template is known.
+func TestUnknownTemplateIsRefusedOrNotFound(t *testing.T) {
 	missing := fmt.Errorf("%w: template nope", lib.ErrNotFound)
 	driver := &authoringDriver{changeErr: missing, sourceErr: missing}
 	engine := authoringServer(t, driver, configured())
 	token := bearerWithRoles("u1", testAuthorRole)
 
-	for _, call := range []struct{ method, path, body string }{
-		{http.MethodPut, "/templates/nope", validTemplate},
-		{http.MethodDelete, "/templates/nope", ""},
-		{http.MethodPost, "/templates/preview", `{"templateId":"nope"}`},
-		{http.MethodGet, "/templates/nope", ""},
+	for _, call := range []struct {
+		method, path, body string
+		want               int
+		message            string
+	}{
+		{http.MethodPut, "/templates/nope", validTemplate, http.StatusForbidden, MessageAccessDenied},
+		{http.MethodDelete, "/templates/nope", "", http.StatusForbidden, MessageAccessDenied},
+		{http.MethodPost, "/templates/preview", `{"templateId":"nope"}`, http.StatusForbidden, MessageAccessDenied},
+		{http.MethodGet, "/templates/nope", "", http.StatusNotFound, MessageTemplateNotFound},
 	} {
 		rec := send(t, engine, call.method, call.path, call.body, token)
-		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), MessageTemplateNotFound) {
-			t.Errorf("%s %s = %d %q, want 404", call.method, call.path, rec.Code, rec.Body.String())
+		if rec.Code != call.want || !strings.Contains(rec.Body.String(), call.message) {
+			t.Errorf("%s %s = %d %q, want %d containing %q", call.method, call.path, rec.Code, rec.Body.String(), call.want, call.message)
 		}
 	}
 }
@@ -551,6 +535,7 @@ func TestPreviewPassesFiguresSentenceForTooManyStepsOnAsA400(t *testing.T) {
 	client := &report_engine.Client{
 		Driver:           driver,
 		Config:           &config.Config{Templates: configured()},
+		Permissions:      newPermissionsStub(),
 		Figures:          &figures.Client{BaseUrl: srv.URL + "/figures", HttpClient: resty.New()},
 		DeviceRepository: &device_repository.Client{BaseUrl: srv.URL, HttpClient: resty.New()},
 	}

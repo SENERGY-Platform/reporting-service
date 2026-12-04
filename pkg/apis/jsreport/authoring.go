@@ -120,28 +120,124 @@ func (j *Client) FindFolderShortId(name string, authString string) (string, erro
 	return found, nil
 }
 
-// FindSubfolderShortId looks a folder up by name below the folder with parentShortId,
-// with the caller's token. Like FindFolderShortId it reports an unlisted folder as not readable.
-func (j *Client) FindSubfolderShortId(parentShortId string, name string, authString string) (string, error) {
-	filter := "name eq " + odataQuote(name) + " and folder/shortid eq " + odataQuote(parentShortId)
+// FindTemplateFolderShortIds returns the folder called name and every folder below it,
+// with the caller's token. Own templates are created in the folder itself, but those of
+// earlier versions lie in a subfolder per group and still have to be found.
+func (j *Client) FindTemplateFolderShortIds(name string, authString string) (root string, all []string, err error) {
 	response, err := j.HttpClient.R().SetHeader("Authorization", authString).
-		Get(j.BaseUrl + "/odata/folders?$select=name,shortid,folder&$filter=" + url.QueryEscape(filter))
+		Get(j.BaseUrl + "/odata/folders?$select=name,shortid,folder")
+	if err != nil {
+		return "", nil, err
+	}
+	if err = checkWriteResponse(response); err != nil {
+		return "", nil, err
+	}
+	var resp FolderResponse
+	if err = json.Unmarshal(response.Body(), &resp); err != nil {
+		return "", nil, err
+	}
+	// a name is unique per parent only, so a top level folder wins over a nested one
+	nested := ""
+	for _, folder := range resp.Folders {
+		if folder.ShortId == "" || folder.Name != name {
+			continue
+		}
+		if folder.Parent.ShortId == "" {
+			root = folder.ShortId
+			break
+		}
+		if nested == "" {
+			nested = folder.ShortId
+		}
+	}
+	if root == "" {
+		root = nested
+	}
+	if root == "" {
+		return "", nil, fmt.Errorf("%w: %q", lib.ErrTemplateFolderAccess, name)
+	}
+	return root, folderDescendants(resp.Folders, root), nil
+}
+
+// folderDescendants is root and every folder below it. Each folder is visited once, so
+// a parent link that points in a circle cannot spin here.
+func folderDescendants(folders []Folder, root string) []string {
+	children := map[string][]string{}
+	for _, folder := range folders {
+		if folder.ShortId == "" || folder.ShortId == root {
+			continue
+		}
+		children[folder.Parent.ShortId] = append(children[folder.Parent.ShortId], folder.ShortId)
+	}
+	result := []string{root}
+	seen := map[string]bool{root: true}
+	for i := 0; i < len(result); i++ {
+		for _, child := range children[result[i]] {
+			if seen[child] {
+				continue
+			}
+			seen[child] = true
+			result = append(result, child)
+		}
+	}
+	return result
+}
+
+// TemplateFolderShortId returns the folder a template lies in. The content is left out
+// of the answer, because this only asks where the template sits.
+func (j *Client) TemplateFolderShortId(id string, authString string) (string, error) {
+	response, err := j.HttpClient.R().SetHeader("Authorization", authString).
+		Get(j.BaseUrl + "/odata/templates(" + url.PathEscape(odataQuote(id)) + ")?$select=name,folder")
 	if err != nil {
 		return "", err
 	}
 	if err = checkWriteResponse(response); err != nil {
 		return "", err
 	}
-	var resp FolderResponse
-	if err = json.Unmarshal(response.Body(), &resp); err != nil {
+	var template Template
+	if err = json.Unmarshal(response.Body(), &template); err != nil {
 		return "", err
 	}
-	for _, folder := range resp.Folders {
-		if folder.ShortId != "" && folder.Parent.ShortId == parentShortId {
-			return folder.ShortId, nil
+	// jsreport answers an id it does not know, or one the caller may not read, with an
+	// empty body and status 200
+	if template.Id == "" {
+		return "", fmt.Errorf("%w: template %s", lib.ErrNotFound, id)
+	}
+	return template.Folder.ShortId, nil
+}
+
+// TemplateIdsByName returns the ids of the templates called name that lie in one of the
+// given folders. The folders are listed and the names are compared here, because what
+// the engine resolves a report's template by is a case-insensitive match: a server side
+// name filter that distinguishes case would answer with nothing and let a run through
+// that renders another author's template. The folder set is small, so is the listing.
+func (j *Client) TemplateIdsByName(name string, folderShortIds []string, authString string) ([]string, error) {
+	var ids []string
+	for _, folderShortId := range folderShortIds {
+		response, err := j.HttpClient.R().SetHeader("Authorization", authString).
+			Get(j.BaseUrl + "/odata/templates?$select=name,folder&$filter=" + url.QueryEscape("folder/shortid eq "+odataQuote(folderShortId)))
+		if err != nil {
+			return nil, err
+		}
+		if err = checkWriteResponse(response); err != nil {
+			return nil, err
+		}
+		var resp TemplateResponse
+		if err = json.Unmarshal(response.Body(), &resp); err != nil {
+			return nil, err
+		}
+		for _, template := range resp.Templates {
+			if template.Id == "" || !strings.EqualFold(template.Name, name) {
+				continue
+			}
+			// The filter is the server's answer about the folder, so it is checked here
+			// as well and the id is only kept when it really lies in a given folder.
+			if slices.Contains(folderShortIds, template.Folder.ShortId) && !slices.Contains(ids, template.Id) {
+				ids = append(ids, template.Id)
+			}
 		}
 	}
-	return "", fmt.Errorf("%w: %q", lib.ErrTemplateFolderAccess, name)
+	return ids, nil
 }
 
 func dataName(templateName string) string {
@@ -219,11 +315,15 @@ func (j *Client) CreateTemplate(folderShortId string, input lib.TemplateInput, a
 	return buildTemplate(created, createdData, dataJSON, input.Description)
 }
 
-// UpdateTemplate replaces the template and its sample data. Both checks come first,
-// that the template lies in the folder and that the new names are free, so a refusal
-// changes nothing. If the second write fails the first is written back.
-func (j *Client) UpdateTemplate(folderShortId string, id string, input lib.TemplateInput, authString string) (template lib.Template, err error) {
-	stored, err := j.getTemplateInFolder(id, folderShortId, authString)
+// UpdateTemplate replaces the template and its sample data in the folder the template
+// lies in. The name check comes first, so a refusal changes nothing. If the second
+// write fails the first is written back.
+func (j *Client) UpdateTemplate(id string, input lib.TemplateInput, authString string) (template lib.Template, err error) {
+	stored, err := j.getTemplate(id, authString)
+	if err != nil {
+		return
+	}
+	folderShortId, err := templateFolderOf(stored)
 	if err != nil {
 		return
 	}
@@ -286,10 +386,14 @@ func (j *Client) UpdateTemplate(folderShortId string, id string, input lib.Templ
 	return buildTemplate(stored, data, dataJSON, input.Description)
 }
 
-// DeleteTemplate removes a template in the folder and then its sample data, which
-// stays if it lies elsewhere.
-func (j *Client) DeleteTemplate(folderShortId string, id string, authString string) error {
-	stored, err := j.getTemplateInFolder(id, folderShortId, authString)
+// DeleteTemplate removes a template and then its sample data, which stays if it lies
+// outside the template's own folder.
+func (j *Client) DeleteTemplate(id string, authString string) error {
+	stored, err := j.getTemplate(id, authString)
+	if err != nil {
+		return err
+	}
+	folderShortId, err := templateFolderOf(stored)
 	if err != nil {
 		return err
 	}
@@ -434,15 +538,14 @@ func (j *Client) getTemplate(id string, authString string) (template Template, e
 	return
 }
 
-func (j *Client) getTemplateInFolder(id string, folderShortId string, authString string) (Template, error) {
-	template, err := j.getTemplate(id, authString)
-	if err != nil {
-		return template, err
+// templateFolderOf is the folder a stored template is written in. A template at the
+// root of the engine is none of this service's business: its sample data and its
+// description would land next to the delivered templates.
+func templateFolderOf(template Template) (string, error) {
+	if template.Folder.ShortId == "" {
+		return "", fmt.Errorf("%w: template %s", lib.ErrOutsideTemplateFolder, template.Id)
 	}
-	if template.Folder.ShortId != folderShortId {
-		return template, fmt.Errorf("%w: template %s", lib.ErrOutsideTemplateFolder, id)
-	}
-	return template, nil
+	return template.Folder.ShortId, nil
 }
 
 // dataOf reads the data entity a template points at, empty if it has none.

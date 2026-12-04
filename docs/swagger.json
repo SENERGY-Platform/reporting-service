@@ -425,7 +425,7 @@
                 }
             },
             "post": {
-                "description": "Creates a handlebars template in the caller's group folder (the subfolder of TEMPLATE_FOLDER named like the token's TEMPLATE_GROUP_CLAIM), with a data entity holding the sample data, using the caller's token. Needs the realm role from TEMPLATE_AUTHOR_ROLE, 404 while TEMPLATE_FOLDER or the role is not configured.",
+                "description": "Creates a handlebars template in TEMPLATE_FOLDER, with a data entity holding the sample data, using the caller's token. The author becomes its administrator in permissions-v2, and nobody else sees it until it is shared. Needs the realm role from TEMPLATE_AUTHOR_ROLE, 404 while TEMPLATE_FOLDER or the role is not configured.",
                 "consumes": [
                     "application/json"
                 ],
@@ -540,7 +540,7 @@
                 }
             },
             "put": {
-                "description": "Replaces name, recipe, content, helpers and sample data of a template in the caller's group folder with the caller's token. A template elsewhere is a 403. Nothing is changed unless the name is free and both writes can be made. Needs the realm role from TEMPLATE_AUTHOR_ROLE.",
+                "description": "Replaces name, recipe, content, helpers and sample data of a template in TEMPLATE_FOLDER with the caller's token. Needs write on the template in permissions-v2, a template outside the folder or without that permission is a 403. Nothing is changed unless the name is free and both writes can be made. Needs the realm role from TEMPLATE_AUTHOR_ROLE.",
                 "consumes": [
                     "application/json"
                 ],
@@ -615,7 +615,7 @@
                 }
             },
             "delete": {
-                "description": "Deletes a template in the caller's group folder and its sample data with the caller's token. A template elsewhere is a 403. Needs the realm role from TEMPLATE_AUTHOR_ROLE.",
+                "description": "Deletes a template in TEMPLATE_FOLDER and its sample data with the caller's token, and removes its entry in permissions-v2. Needs administrate on the template, a template outside the folder or without that permission is a 403. Needs the realm role from TEMPLATE_AUTHOR_ROLE.",
                 "tags": [
                     "Template"
                 ],
@@ -988,6 +988,10 @@
                 "id": {
                     "type": "string"
                 },
+                "mayAdministrate": {
+                    "description": "MayAdministrate reports that the caller may delete the report and change who it\nis shared with. It is answered per request and never stored.",
+                    "type": "boolean"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -1134,11 +1138,15 @@
                 "id": {
                     "type": "string"
                 },
+                "mayAdministrate": {
+                    "description": "MayAdministrate reports that the caller may delete the template and change who\nit is shared with. A standard template is never administrable.",
+                    "type": "boolean"
+                },
                 "name": {
                     "type": "string"
                 },
                 "own": {
-                    "description": "Own reports that the template lies in the caller's own template folder, so the\ncaller may change and delete it. Every template is a standard template while\nwriting templates is not configured.",
+                    "description": "Own reports that the template lies in the template folder, so it was written\nthrough this service rather than delivered with the platform. Every template is\na standard template while writing templates is not configured.",
                     "type": "boolean"
                 },
                 "title": {

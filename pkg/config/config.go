@@ -53,13 +53,11 @@ type AnomalyDetectionConfig struct {
 // TemplateConfig enables writing templates. Both values have to be set, otherwise
 // the endpoints that create, change, delete and preview templates answer 404.
 type TemplateConfig struct {
-	// Folder is the name of the jsreport folder templates are created in.
+	// Folder is the name of the jsreport folder templates are created in. A template
+	// in it or below it is an own template, everything else is a standard template.
 	Folder string `json:"folder" env_var:"TEMPLATE_FOLDER"`
 	// AuthorRole is the realm role a caller needs to write templates.
 	AuthorRole string `json:"author_role" env_var:"TEMPLATE_AUTHOR_ROLE"`
-	// GroupClaim is the token claim whose value names the caller's subfolder of Folder.
-	// It is the claim jsreport reads the caller's group from.
-	GroupClaim string `json:"group_claim" env_var:"TEMPLATE_GROUP_CLAIM"`
 }
 
 // Enabled reports whether templates may be written at all.
@@ -81,18 +79,21 @@ type MailConfig struct {
 }
 
 type Config struct {
-	Logger                  LoggerConfig           `json:"logger" env_var:"LOGGER_CONFIG"`
-	URLPrefix               string                 `json:"url_prefix" env_var:"URL_PREFIX"`
-	ServerPort              int                    `json:"server_port" env_var:"SERVER_PORT"`
-	Debug                   bool                   `json:"debug" env_var:"DEBUG"`
-	JSReport                JSReportConfig         `json:"jsreport"`
-	SNRGY                   SNRGYConfig            `json:"snrgy"`
-	Figures                 FiguresConfig          `json:"figures"`
-	AnomalyDetection        AnomalyDetectionConfig `json:"anomaly_detection"`
-	Templates               TemplateConfig         `json:"templates"`
-	Keycloak                KeycloakConfig         `json:"keycloak"`
-	Mail                    MailConfig             `json:"mail"`
-	SchedulerTickerDuration string                 `json:"scheduler_ticker_duration" env_var:"SCHEDULER_TICKER_DURATION"`
+	Logger           LoggerConfig           `json:"logger" env_var:"LOGGER_CONFIG"`
+	URLPrefix        string                 `json:"url_prefix" env_var:"URL_PREFIX"`
+	ServerPort       int                    `json:"server_port" env_var:"SERVER_PORT"`
+	Debug            bool                   `json:"debug" env_var:"DEBUG"`
+	JSReport         JSReportConfig         `json:"jsreport"`
+	SNRGY            SNRGYConfig            `json:"snrgy"`
+	Figures          FiguresConfig          `json:"figures"`
+	AnomalyDetection AnomalyDetectionConfig `json:"anomaly_detection"`
+	Templates        TemplateConfig         `json:"templates"`
+	Keycloak         KeycloakConfig         `json:"keycloak"`
+	// PermissionsV2Url is the permissions-v2 service that holds who may read, change
+	// and share a template or a report. The service does not start without it.
+	PermissionsV2Url        string     `json:"permissions_v2_url" env_var:"PERMISSIONS_V2_URL"`
+	Mail                    MailConfig `json:"mail"`
+	SchedulerTickerDuration string     `json:"scheduler_ticker_duration" env_var:"SCHEDULER_TICKER_DURATION"`
 	// MongoUrl is passed to the driver unchanged and logged with the config, so
 	// credentials belong in MongoUser and MongoPassword.
 	MongoUrl        string                 `json:"mongo_url" env_var:"MONGO_URL"`
@@ -124,9 +125,6 @@ func New(path string) (*Config, error) {
 		},
 		Figures: FiguresConfig{
 			Timeout: "2m",
-		},
-		Templates: TemplateConfig{
-			GroupClaim: "group",
 		},
 		Keycloak: KeycloakConfig{
 			Url:          "http://localhost",

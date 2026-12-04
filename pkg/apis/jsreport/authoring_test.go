@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -260,7 +261,7 @@ func TestUpdateTemplatePatchesTemplateAndData(t *testing.T) {
 	input := sampleInput()
 	input.Recipe = "html-to-xlsx"
 
-	template, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller")
+	template, err := client.UpdateTemplate("t1", input, "Bearer caller")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +323,7 @@ func TestUpdateTemplateKeepingItsOwnNameIsNotAConflict(t *testing.T) {
 	input := sampleInput()
 	input.Name = "Alt"
 
-	if _, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller"); err != nil {
+	if _, err := client.UpdateTemplate("t1", input, "Bearer caller"); err != nil {
 		t.Fatalf("err = %v, want the template's own name to be free for itself", err)
 	}
 }
@@ -336,7 +337,7 @@ func TestUpdateTemplateWithATakenNameChangesNothing(t *testing.T) {
 	input := sampleInput()
 	input.Name = "taken"
 
-	_, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller")
+	_, err := client.UpdateTemplate("t1", input, "Bearer caller")
 
 	if !errors.Is(err, lib.ErrConflict) {
 		t.Fatalf("err = %v, want a conflict", err)
@@ -356,7 +357,7 @@ func TestUpdateTemplateWritesTheTemplateBackWhenTheDataIsRefused(t *testing.T) {
 		"PATCH /odata/data('d1')":      {http.StatusForbidden, `{"error":{"message":"Permission denied"}}`},
 	})
 
-	_, err := client.UpdateTemplate("fshort", "t1", sampleInput(), "Bearer caller")
+	_, err := client.UpdateTemplate("t1", sampleInput(), "Bearer caller")
 
 	if !errors.Is(err, lib.ErrForbidden) {
 		t.Fatalf("err = %v, want the refusal of the data", err)
@@ -382,7 +383,7 @@ func TestUpdateTemplateGivesATemplateWithForeignDataANewDataEntity(t *testing.T)
 		"PATCH /odata/templates('t1')": {http.StatusNoContent, ``},
 	})
 
-	_, err := client.UpdateTemplate("fshort", "t1", sampleInput(), "Bearer caller")
+	_, err := client.UpdateTemplate("t1", sampleInput(), "Bearer caller")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +413,7 @@ func TestUpdateRemovesTheNewDataWhenTheTemplateCannotBeRelinked(t *testing.T) {
 		"DELETE /odata/data('d2')":     {http.StatusNoContent, ``},
 	})
 
-	_, err := client.UpdateTemplate("fshort", "t1", sampleInput(), "Bearer caller")
+	_, err := client.UpdateTemplate("t1", sampleInput(), "Bearer caller")
 
 	if !errors.Is(err, lib.ErrForbidden) {
 		t.Fatalf("err = %v, want the refusal", err)
@@ -422,17 +423,42 @@ func TestUpdateRemovesTheNewDataWhenTheTemplateCannotBeRelinked(t *testing.T) {
 	}
 }
 
-func TestUpdateAndDeleteRefuseATemplateOutsideTheFolder(t *testing.T) {
-	outside := `{"_id":"t1","shortid":"tshort","name":"Alt","folder":{"shortid":"elsewhere"},"data":{"shortid":"dshort"}}`
+// Who may change a template is decided against permissions-v2 before the driver is
+// called, so an update writes in whichever folder the template lies in.
+func TestUpdateWritesInTheFolderOfTheTemplate(t *testing.T) {
+	elsewhere := `{"_id":"t1","shortid":"tshort","name":"Alt","folder":{"shortid":"elsewhere"},"data":{"shortid":"dshort"}}`
+	client, rec := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":   {http.StatusOK, elsewhere},
+		"GET /odata/data":              {http.StatusOK, `{"value":[{"_id":"d1","shortid":"dshort","folder":{"shortid":"elsewhere"}}]}`},
+		"GET /odata/assets":            {http.StatusOK, noEntities},
+		"GET /odata/templates":         {http.StatusOK, noEntities},
+		"PATCH /odata/templates('t1')": {http.StatusOK, ``},
+		"PATCH /odata/data('d1')":      {http.StatusOK, ``},
+	})
+
+	if _, err := client.UpdateTemplate("t1", sampleInput(), "Bearer caller"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, call := range rec.all(http.MethodGet, "/odata/templates") {
+		query, _ := url.QueryUnescape(call.Query)
+		if !strings.Contains(query, "folder/shortid eq 'elsewhere'") {
+			t.Errorf("name check ran against %q, want the folder of the template", query)
+		}
+	}
+}
+
+func TestUpdateAndDeleteRefuseATemplateWithoutAFolder(t *testing.T) {
+	root := `{"_id":"t1","shortid":"tshort","name":"Root","data":{"shortid":"dshort"}}`
 	for name, call := range map[string]func(c *Client) error{
 		"update": func(c *Client) error {
-			_, err := c.UpdateTemplate("fshort", "t1", sampleInput(), "Bearer caller")
+			_, err := c.UpdateTemplate("t1", sampleInput(), "Bearer caller")
 			return err
 		},
-		"delete": func(c *Client) error { return c.DeleteTemplate("fshort", "t1", "Bearer caller") },
+		"delete": func(c *Client) error { return c.DeleteTemplate("t1", "Bearer caller") },
 	} {
 		t.Run(name, func(t *testing.T) {
-			client, rec := newRecordingJSReport(t, map[string]reply{"GET /odata/templates('t1')": {http.StatusOK, outside}})
+			client, rec := newRecordingJSReport(t, map[string]reply{"GET /odata/templates('t1')": {http.StatusOK, root}})
 
 			err := call(client)
 
@@ -446,25 +472,15 @@ func TestUpdateAndDeleteRefuseATemplateOutsideTheFolder(t *testing.T) {
 	}
 }
 
-func TestATemplateWithoutAFolderIsOutsideTheTemplateFolder(t *testing.T) {
-	client, _ := newRecordingJSReport(t, map[string]reply{"GET /odata/templates('t1')": {http.StatusOK, `{"_id":"t1","name":"Root"}`}})
-
-	err := client.DeleteTemplate("fshort", "t1", "Bearer caller")
-
-	if !errors.Is(err, lib.ErrOutsideTemplateFolder) {
-		t.Fatalf("err = %v, want outside the template folder", err)
-	}
-}
-
 // An unknown id and one the caller may not read both come back as an empty list.
 func TestAnEmptyAnswerForAnIdIsNotFound(t *testing.T) {
 	empty := map[string]reply{"GET /odata/templates('nope')": {http.StatusOK, `{"@odata.context":"x","value":[]}`}}
 	for name, call := range map[string]func(c *Client) error{
 		"update": func(c *Client) error {
-			_, err := c.UpdateTemplate("fshort", "nope", sampleInput(), "Bearer caller")
+			_, err := c.UpdateTemplate("nope", sampleInput(), "Bearer caller")
 			return err
 		},
-		"delete": func(c *Client) error { return c.DeleteTemplate("fshort", "nope", "Bearer caller") },
+		"delete": func(c *Client) error { return c.DeleteTemplate("nope", "Bearer caller") },
 		"source": func(c *Client) error {
 			_, err := c.GetTemplateSource("nope", "Bearer caller")
 			return err
@@ -498,7 +514,7 @@ func TestDeleteTemplateRemovesTemplateThenData(t *testing.T) {
 		"DELETE /odata/data('d1')":      {http.StatusNoContent, ``},
 	})
 
-	if err := client.DeleteTemplate("fshort", "t1", "Bearer caller"); err != nil {
+	if err := client.DeleteTemplate("t1", "Bearer caller"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -519,7 +535,7 @@ func TestDeleteTemplateKeepsDataOutsideTheFolder(t *testing.T) {
 		"DELETE /odata/templates('t1')": {http.StatusNoContent, ``},
 	})
 
-	if err := client.DeleteTemplate("fshort", "t1", "Bearer caller"); err != nil {
+	if err := client.DeleteTemplate("t1", "Bearer caller"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -559,41 +575,165 @@ func TestFindFolderNotListedIsNotReadable(t *testing.T) {
 	}
 }
 
-func TestFindSubfolderFiltersByNameAndParent(t *testing.T) {
-	client, rec := newRecordingJSReport(t, map[string]reply{
-		"GET /odata/folders": {http.StatusOK, `{"value":[{"shortid":"sub","name":"g1","folder":{"shortid":"parent"}}]}`},
-	})
+// Own templates of earlier versions lie in a subfolder per group and have to stay
+// visible, so the folder listing reaches through every level below the folder.
+func TestFindTemplateFolderShortIdsCollectsEveryFolderBelow(t *testing.T) {
+	folders := `{"value":[
+		{"shortid":"top","name":"custom_reports"},
+		{"shortid":"g1","name":"group-1","folder":{"shortid":"top"}},
+		{"shortid":"g1sub","name":"older","folder":{"shortid":"g1"}},
+		{"shortid":"other","name":"senergy-reports"},
+		{"shortid":"other-sub","name":"nested","folder":{"shortid":"other"}}
+	]}`
+	client, rec := newRecordingJSReport(t, map[string]reply{"GET /odata/folders": {http.StatusOK, folders}})
 
-	got, err := client.FindSubfolderShortId("parent", "g1", "Bearer caller")
+	root, all, err := client.FindTemplateFolderShortIds("custom_reports", "Bearer caller")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got != "sub" {
-		t.Errorf("folder = %q, want sub", got)
+	if root != "top" {
+		t.Errorf("root = %q, want top", root)
 	}
-	call := rec.find(http.MethodGet, "/odata/folders")
-	query, _ := url.QueryUnescape(call.Query)
-	if call.Auth != "Bearer caller" || !strings.Contains(query, "name eq 'g1' and folder/shortid eq 'parent'") {
-		t.Errorf("call = %+v, want the token and both conditions in the filter", call)
+	slices.Sort(all)
+	if want := []string{"g1", "g1sub", "top"}; !slices.Equal(all, want) {
+		t.Errorf("folders = %v, want %v", all, want)
+	}
+	if call := rec.find(http.MethodGet, "/odata/folders"); call == nil || call.Auth != "Bearer caller" {
+		t.Errorf("call = %+v, want the caller's token", call)
 	}
 }
 
-func TestFindSubfolderNotListedOrOfAnotherParentIsNotReadable(t *testing.T) {
-	for name, body := range map[string]string{
-		"not listed":       `{"value":[]}`,
-		"another parent":   `{"value":[{"shortid":"sub","name":"g1","folder":{"shortid":"elsewhere"}}]}`,
-		"no parent at all": `{"value":[{"shortid":"sub","name":"g1"}]}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			client, _ := newRecordingJSReport(t, map[string]reply{"GET /odata/folders": {http.StatusOK, body}})
+func TestFindTemplateFolderShortIdsPrefersATopLevelFolderAndSurvivesACircle(t *testing.T) {
+	folders := `{"value":[
+		{"shortid":"nested","name":"custom_reports","folder":{"shortid":"p"}},
+		{"shortid":"top","name":"custom_reports"},
+		{"shortid":"a","name":"a","folder":{"shortid":"top"}},
+		{"shortid":"b","name":"b","folder":{"shortid":"a"}},
+		{"shortid":"a2","name":"a","folder":{"shortid":"b"}}
+	]}`
+	client, _ := newRecordingJSReport(t, map[string]reply{"GET /odata/folders": {http.StatusOK, folders}})
 
-			_, err := client.FindSubfolderShortId("parent", "g1", "Bearer caller")
+	root, all, err := client.FindTemplateFolderShortIds("custom_reports", "Bearer caller")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-			if !errors.Is(err, lib.ErrTemplateFolderAccess) {
-				t.Fatalf("err = %v, want template folder not readable", err)
+	if root != "top" {
+		t.Errorf("root = %q, want the top level folder", root)
+	}
+	slices.Sort(all)
+	if want := []string{"a", "a2", "b", "top"}; !slices.Equal(all, want) {
+		t.Errorf("folders = %v, want %v", all, want)
+	}
+}
+
+func TestFindTemplateFolderShortIdsNotListedIsNotReadable(t *testing.T) {
+	client, _ := newRecordingJSReport(t, map[string]reply{"GET /odata/folders": {http.StatusOK, `{"value":[]}`}})
+
+	_, _, err := client.FindTemplateFolderShortIds("custom_reports", "Bearer caller")
+
+	if !errors.Is(err, lib.ErrTemplateFolderAccess) {
+		t.Fatalf("err = %v, want template folder not readable", err)
+	}
+}
+
+// filteringJSReport applies the $filter of a request to rows and compares a name
+// exactly. odata does not promise a case insensitive name comparison, so a lookup that
+// leaned on a server side name filter would miss a template whose name differs only in
+// case, while the engine would still resolve a report to exactly that template.
+func filteringJSReport(t *testing.T, rows []map[string]any) (*Client, *recordingJSReport) {
+	t.Helper()
+	rec := &recordingJSReport{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.mu.Lock()
+		rec.calls = append(rec.calls, recordedCall{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Auth: r.Header.Get("Authorization")})
+		rec.mu.Unlock()
+		filter := r.URL.Query().Get("$filter")
+		matched := []map[string]any{}
+		for _, row := range rows {
+			folder, _ := row["folder"].(map[string]any)
+			switch {
+			case strings.HasPrefix(filter, "folder/shortid eq "):
+				if folder["shortid"] == odataFilterValue(filter, "folder/shortid eq ") {
+					matched = append(matched, row)
+				}
+			case strings.HasPrefix(filter, "name eq "):
+				if row["name"] == odataFilterValue(filter, "name eq ") {
+					matched = append(matched, row)
+				}
+			default:
+				matched = append(matched, row)
 			}
-		})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"value": matched})
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{BaseUrl: srv.URL, HttpClient: resty.New()}, rec
+}
+
+func odataFilterValue(filter string, prefix string) string {
+	return strings.ReplaceAll(strings.Trim(strings.TrimPrefix(filter, prefix), "'"), "''", "'")
+}
+
+func templateRows() []map[string]any {
+	return []map[string]any{
+		{"_id": "own", "name": "Verbrauch", "folder": map[string]any{"shortid": "top"}},
+		{"_id": "older", "name": "verbrauch", "folder": map[string]any{"shortid": "g1"}},
+		{"_id": "standard", "name": "Verbrauch", "folder": map[string]any{"shortid": "senergy"}},
+		{"_id": "", "name": "Verbrauch", "folder": map[string]any{"shortid": "top"}},
+	}
+}
+
+func TestTemplateIdsByNameKeepsOnlyTheGivenFolders(t *testing.T) {
+	client, rec := filteringJSReport(t, templateRows())
+
+	ids, err := client.TemplateIdsByName("Verbrauch", []string{"top", "g1"}, "Bearer caller")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	slices.Sort(ids)
+	if want := []string{"older", "own"}; !slices.Equal(ids, want) {
+		t.Errorf("ids = %v, want %v", ids, want)
+	}
+	call := rec.find(http.MethodGet, "/odata/templates")
+	query, _ := url.QueryUnescape(call.Query)
+	if call.Auth != "Bearer caller" || !strings.Contains(query, "folder/shortid eq ") {
+		t.Errorf("call = %+v, want the token and the folder in the filter", call)
+	}
+}
+
+// The engine resolves a report's template by a name it compares without case, so a
+// template whose name differs only in case has to be found and checked as well.
+func TestTemplateIdsByNameFindsANameThatDiffersInCase(t *testing.T) {
+	client, _ := filteringJSReport(t, templateRows())
+
+	ids, err := client.TemplateIdsByName("verbrauch", []string{"top", "g1"}, "Bearer caller")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	slices.Sort(ids)
+	if want := []string{"older", "own"}; !slices.Equal(ids, want) {
+		t.Errorf("ids = %v, want %v", ids, want)
+	}
+}
+
+func TestTemplateFolderShortIdReportsAnUnknownTemplate(t *testing.T) {
+	client, _ := newRecordingJSReport(t, map[string]reply{
+		"GET /odata/templates('t1')":   {http.StatusOK, `{"_id":"t1","name":"Eigene","folder":{"shortid":"top"}}`},
+		"GET /odata/templates('nope')": {http.StatusOK, `{"@odata.context":"x","value":[]}`},
+	})
+
+	folder, err := client.TemplateFolderShortId("t1", "Bearer caller")
+	if err != nil || folder != "top" {
+		t.Fatalf("folder = %q, err = %v, want top", folder, err)
+	}
+
+	if _, err = client.TemplateFolderShortId("nope", "Bearer caller"); !errors.Is(err, lib.ErrNotFound) {
+		t.Fatalf("err = %v, want not found", err)
 	}
 }
 
@@ -831,7 +971,7 @@ func TestUpdateTemplateRenamesTheDescriptionAssetWithTheTemplate(t *testing.T) {
 	input := sampleInput()
 	input.Description = "neu"
 
-	if _, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller"); err != nil {
+	if _, err := client.UpdateTemplate("t1", input, "Bearer caller"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -860,7 +1000,7 @@ func TestUpdateTemplateCreatesADescriptionTheTemplateDidNotHave(t *testing.T) {
 	input := sampleInput()
 	input.Description = "neu"
 
-	if _, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller"); err != nil {
+	if _, err := client.UpdateTemplate("t1", input, "Bearer caller"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -881,7 +1021,7 @@ func TestUpdateTemplateWithAnEmptyDescriptionDeletesTheAsset(t *testing.T) {
 		"DELETE /odata/assets('a1')":   {http.StatusNoContent, ``},
 	})
 
-	if _, err := client.UpdateTemplate("fshort", "t1", sampleInput(), "Bearer caller"); err != nil {
+	if _, err := client.UpdateTemplate("t1", sampleInput(), "Bearer caller"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -903,7 +1043,7 @@ func TestUpdateTemplateReportsADescriptionThatCouldNotBeWritten(t *testing.T) {
 	input := sampleInput()
 	input.Description = "neu"
 
-	_, err := client.UpdateTemplate("fshort", "t1", input, "Bearer caller")
+	_, err := client.UpdateTemplate("t1", input, "Bearer caller")
 
 	if !errors.Is(err, lib.ErrForbidden) {
 		t.Fatalf("err = %v, want the refusal", err)
@@ -920,7 +1060,7 @@ func TestDeleteTemplateRemovesItsDescriptionAsset(t *testing.T) {
 		"DELETE /odata/assets('a1')":    {http.StatusNoContent, ``},
 	})
 
-	if err := client.DeleteTemplate("fshort", "t1", "Bearer caller"); err != nil {
+	if err := client.DeleteTemplate("t1", "Bearer caller"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -939,7 +1079,7 @@ func TestDeleteTemplateAcceptsADescriptionAssetThatIsAlreadyGone(t *testing.T) {
 		"DELETE /odata/assets('a1')":    {http.StatusNotFound, `{"error":{"message":"not found"}}`},
 	})
 
-	if err := client.DeleteTemplate("fshort", "t1", "Bearer caller"); err != nil {
+	if err := client.DeleteTemplate("t1", "Bearer caller"); err != nil {
 		t.Errorf("err = %v, want nil for an asset that is already gone", err)
 	}
 }

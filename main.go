@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/SENERGY-Platform/go-service-base/srv-info-hdl"
 	"github.com/SENERGY-Platform/go-service-base/struct-logger/attributes"
 	sb_util "github.com/SENERGY-Platform/go-service-base/util"
+	permV2 "github.com/SENERGY-Platform/permissions-v2/pkg/client"
 	"github.com/SENERGY-Platform/reporting-service/pkg/api"
 	"github.com/SENERGY-Platform/reporting-service/pkg/apis/jsreport"
 	"github.com/SENERGY-Platform/reporting-service/pkg/config"
@@ -68,7 +70,29 @@ func main() {
 		return
 	}
 
-	client := report_engine.NewClient(jsreport.NewJSReportClient(cfg.JSReport.Url, cfg.JSReport.Port), cfg)
+	if strings.TrimSpace(cfg.PermissionsV2Url) == "" {
+		util.Logger.Error("PERMISSIONS_V2_URL must not be empty")
+		ec = 1
+		return
+	}
+
+	// A library that builds no client of its own sends through http.DefaultClient,
+	// which has no timeout, so a peer that accepts the connection and then stays
+	// silent holds the calling goroutine forever. Checked with go list -deps: the
+	// runtime users here are the permissions-v2 client, the keycloak token exchange
+	// of service-commons and the mail to mailpit, all short calls. jsreport and the
+	// platform apis carry their own clients and are not affected.
+	http.DefaultClient.Timeout = 30 * time.Second
+
+	client := report_engine.NewClient(jsreport.NewJSReportClient(cfg.JSReport.Url, cfg.JSReport.Port), cfg, permV2.New(cfg.PermissionsV2Url))
+
+	// Without the topics nothing can be checked or shared, so the service must not
+	// serve a single request.
+	if err = client.EnsurePermissionTopics(); err != nil {
+		util.Logger.Error("could not register the permissions topics", "error", err)
+		ec = 1
+		return
+	}
 
 	jobRetention, err := time.ParseDuration(cfg.ReportJobRetention)
 	if err != nil {
@@ -88,6 +112,12 @@ func main() {
 		util.Logger.Error("error creating database indexes", "error", err)
 		ec = 1
 		return
+	}
+
+	// Reports from before permissions-v2 carry no entry of their own. A single report
+	// that cannot be written must not keep the service down, so this only logs.
+	if backfillErr := client.BackfillReportPermissions(); backfillErr != nil {
+		util.Logger.Error("could not backfill the report permissions", "error", backfillErr)
 	}
 
 	httpHandler, err := api.CreateServer(cfg, client)

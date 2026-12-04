@@ -15,10 +15,14 @@ behind it in [report job design](report-job-design.md).
 
 ## GET /templates
 
-`own` marks a template in the caller's own folder, the ones the caller may change
-and delete (see [Writing templates](#writing-templates)). It is `false` for every
-template while writing templates is not configured, and also for a caller whose
-token names no group.
+`own` marks a template written through this service, as opposed to one delivered
+with the instance (see [Writing templates](#writing-templates)). It is `false` for
+every template while writing templates is not configured. `mayAdministrate` says
+whether the caller may delete the template and change who it is shared with.
+
+The list holds every delivered template plus the own ones the caller holds `read`
+on in permissions-v2. A lookup that fails there fails the whole call rather than
+answering a shorter list.
 
 ```json
 {
@@ -27,13 +31,15 @@ token names no group.
       "name": "test",
       "id": "lNrdyWKHZnDQEP8X",
       "data": {},
-      "own": false
+      "own": false,
+      "mayAdministrate": false
     },
     {
       "name": "...",
       "id": "...",
       "data": {},
-      "own": true
+      "own": true,
+      "mayAdministrate": true
     }
   ]
 }
@@ -534,15 +540,19 @@ returned.
 ## Writing templates
 
 Needs `TEMPLATE_FOLDER` and `TEMPLATE_AUTHOR_ROLE` (otherwise `404`) and the
-realm role in the caller's token (otherwise `403`). A caller works in the
-subfolder `TEMPLATE_FOLDER/<group>`, where `<group>` is the value of the claim
-`TEMPLATE_GROUP_CLAIM` (default `group`) in the token, for example
-`custom_reports/acme`. The group needs read and edit permission on that
-subfolder. Fields the body does not
+realm role in the caller's token (otherwise `403`). A caller works in
+`TEMPLATE_FOLDER` and its subfolders and needs read and edit permission there.
+Fields the body does not
 list, such as `engine` or `scripts`, are refused with `400`. Every call to
 jsreport carries the caller's token, so jsreport's permissions decide.
 
-`POST /templates` creates the sample data and the template in the group's folder and
+Who may read, change and delete a single template is kept in permissions-v2 under
+the topic `report-templates`. The author becomes its administrator, and a template
+that was not shared is listed and readable for nobody else. Templates outside
+`TEMPLATE_FOLDER` are the ones delivered with the instance, carry no entry and
+stay readable for everyone.
+
+`POST /templates` creates the sample data and the template in `TEMPLATE_FOLDER` and
 links them. The data entity is named `<name> data`. `recipe` is `chrome-pdf` or
 `html-to-xlsx`, the engine is always handlebars. The answer is `201` with the
 template as in `GET /templates/:id`.
@@ -592,8 +602,9 @@ helper that declares a function with the name of a fixed one (`number`, `date`,
 preview. The check is textual, so the name in a comment or a string is refused too.
 
 `PUT /templates/:id` takes the same body and answers `200`, `DELETE /templates/:id`
-removes template and sample data and answers `204`. Both only work on a template
-in the group's folder, and a sample data entity elsewhere is left alone (an update
+removes template and sample data and answers `204`. An update needs `write` on the
+template, a delete needs `administrate`. Both only work on a template inside
+`TEMPLATE_FOLDER`, and a sample data entity elsewhere is left alone (an update
 then gives the template a new one). Names are unique per folder across templates and
 data, compared without regard to case, and are checked before anything is written.
 An update writes the template, then the sample data, and writes the template back if
@@ -607,11 +618,11 @@ tell the reasons apart:
 | 400 | the reason, for example `name is longer than 100 characters` | invalid input |
 | 401 | `report engine rejected the authorization` | jsreport did not accept the token |
 | 403 | `the template author role is missing` | the token lacks `TEMPLATE_AUTHOR_ROLE` |
-| 403 | `the account has no report group` | the claim `TEMPLATE_GROUP_CLAIM` is missing or empty in the token |
-| 403 | `template folder not readable` | the caller cannot see `TEMPLATE_FOLDER` or its subfolder for the group |
+| 403 | `no access to this template` | the caller holds no permission on the template in permissions-v2 |
+| 403 | `template folder not readable` | the caller cannot see `TEMPLATE_FOLDER` or one of its subfolders |
 | 403 | `no write access to the template folder` | creating was refused by jsreport |
 | 403 | `no write access to the template` | changing or deleting was refused by jsreport |
-| 403 | `only templates in the template folder can be changed` | the template lies outside the group's folder, for example in another group's |
+| 403 | `only templates in the template folder can be changed` | the template lies outside `TEMPLATE_FOLDER`, for example one delivered with the instance |
 | 403 | `report engine denied access` | a preview was refused by jsreport |
 | 404 | `writing templates is not configured` | `TEMPLATE_FOLDER` or the role is not set |
 | 404 | `template not found` | the id is unknown or the caller may not read it |

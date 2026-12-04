@@ -152,7 +152,7 @@ func TestSetReportFileDataNamesTheObjectOfAFailedLocationQuery(t *testing.T) {
 }
 
 func TestLocationQueryDoesNotNeedFiguresUrl(t *testing.T) {
-	client := NewClient(nil, &config.Config{})
+	client := NewClient(nil, &config.Config{}, newPermissionsStub())
 	if client.DeviceRepository == nil {
 		t.Fatal("the device repository client is missing without FIGURES_URL")
 	}

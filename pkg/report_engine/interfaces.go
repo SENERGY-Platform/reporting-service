@@ -52,14 +52,25 @@ type ReportingDriver interface {
 }
 
 // TemplateAuthoring is what a driver needs to offer for templates to be written
-// through this service. Every call runs with the token of the caller, so the
-// report engine decides what that caller may touch.
+// through this service. Every call runs with the token of the caller, but all own
+// templates share one folder, so what a caller may touch is decided by this service
+// against permissions-v2 and no longer by the report engine.
 type TemplateAuthoring interface {
 	FindFolderShortId(name string, authString string) (string, error)
-	FindSubfolderShortId(parentShortId string, name string, authString string) (string, error)
+	// FindTemplateFolderShortIds returns the folder called name and every folder below
+	// it. Own templates of earlier versions lie in a subfolder per group, so a listing
+	// that looked at the folder alone would lose them.
+	FindTemplateFolderShortIds(name string, authString string) (root string, all []string, err error)
+	// TemplateFolderShortId returns the folder a template lies in, which is what tells
+	// an own template from a standard one.
+	TemplateFolderShortId(id string, authString string) (string, error)
+	// TemplateIdsByName returns the ids of the templates called name in one of the
+	// given folders. The engine resolves the template of a report by name, so that is
+	// the set a run has to be checked against.
+	TemplateIdsByName(name string, folderShortIds []string, authString string) ([]string, error)
 	CreateTemplate(folderShortId string, input lib.TemplateInput, authString string) (lib.Template, error)
-	UpdateTemplate(folderShortId string, id string, input lib.TemplateInput, authString string) (lib.Template, error)
-	DeleteTemplate(folderShortId string, id string, authString string) error
+	UpdateTemplate(id string, input lib.TemplateInput, authString string) (lib.Template, error)
+	DeleteTemplate(id string, authString string) error
 	GetTemplateSource(id string, authString string) (lib.TemplateSource, error)
 	RenderInline(render lib.PreviewRender, data map[string]interface{}, authString string) (content []byte, contentType string, err error)
 }

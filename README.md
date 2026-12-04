@@ -57,8 +57,8 @@ concurrency limit against jsreport and the Timescale wrapper.
 | `FIGURES_URL` | the figures service including the gateway's path for it, for example `https://gateway.example/figures`. Empty by default, which makes a report object with a `figuresQuery` fail. |
 | `FIGURES_TIMEOUT` | how long a call to figures and to the device repository may take, for a `figuresQuery` and for the locations of a `locationQuery`, default `2m` |
 | `ANOMALY_DETECTION_URL` | the anomaly detection service including the gateway's path for it, for example `https://gateway.example/anomaly-detection`. Empty by default, which makes a report object with an `anomalyQuery` fail. A call to it is bound by `FIGURES_TIMEOUT`. |
-| `TEMPLATE_FOLDER` | name of the jsreport folder that holds one subfolder per report group, looked up with the caller's token. Empty by default. |
-| `TEMPLATE_GROUP_CLAIM` | token claim whose value is the name of the caller's subfolder of `TEMPLATE_FOLDER`, default `group`. It is the claim jsreport reads the caller's group from. |
+| `TEMPLATE_FOLDER` | name of the jsreport folder the templates written through this service live in, together with its subfolders, looked up with the caller's token. Empty by default. |
+| `PERMISSIONS_V2_URL` | the permissions-v2 service holding who may read, change and share a template or a report. Empty by default, and the service refuses to start without it. |
 | `TEMPLATE_AUTHOR_ROLE` | realm role a caller needs to create, change, delete and preview templates. Empty by default. While either value is empty, those endpoints answer `404`. |
 | `JSREPORT_SERVER_URL`, `JSREPORT_SERVER_PORT` | the rendering service |
 | `MONGO_URL` | full connection string for reports, jobs and the queue, passed to the driver unchanged, default `mongodb://localhost:27017`. Logged with the config at startup, so it must not contain credentials. |
@@ -121,11 +121,26 @@ role can write handlebars templates through `POST /templates`,
 `PUT /templates/:id` and `DELETE /templates/:id`, and render a draft with
 `POST /templates/preview` without saving it. Every call to jsreport carries the
 caller's own token, so jsreport's permissions decide what that caller may touch.
-A caller works in the subfolder of `TEMPLATE_FOLDER` named like the value of the
-`TEMPLATE_GROUP_CLAIM` claim in their token (`custom_reports/<group>`), and can
-change nothing outside it. The group needs edit permission on that subfolder,
-since jsreport only lets a non-admin create in a folder that lists them. Payloads are in
+A caller writes in `TEMPLATE_FOLDER` and can change nothing outside it and its
+subfolders. Payloads are in
 [payload examples](docs/payload-examples.md#writing-templates).
+
+Who may read, change, share and delete a template **in `TEMPLATE_FOLDER` itself**
+is kept in permissions-v2 under the topic `report-templates`, not in jsreport and
+not in a token claim. The author becomes its administrator, and a template nobody
+shared is invisible to everyone else even though it sits in the same folder.
+
+A template in a **subfolder** of `TEMPLATE_FOLDER` comes from the earlier model,
+where every author group had a folder of its own. It carries no owner this
+service could have guessed, so permissions-v2 is not asked about it and the
+jsreport folder rights of its group keep separating it, exactly as before.
+Nothing is migrated.
+
+Templates delivered with the instance, **outside** `TEMPLATE_FOLDER`, stay
+readable for everyone, and `PUT` and `DELETE` refuse them.
+
+The separation hangs on `TEMPLATE_FOLDER` alone: clearing `TEMPLATE_AUTHOR_ROLE`
+stops further writing, and the templates written until then stay their author's.
 
 ## jsreport authentication
 

@@ -819,7 +819,7 @@ func TestPlatformErrorBlamesTheUrlWhenFiguresAnswers404(t *testing.T) {
 
 func TestFiguresTimeoutReachesBothClients(t *testing.T) {
 	cfg := &config.Config{Figures: config.FiguresConfig{Url: "http://gateway/figures", Timeout: "30s"}}
-	client := NewClient(nil, cfg)
+	client := NewClient(nil, cfg, newPermissionsStub())
 	if got := client.Figures.HttpClient.GetClient().Timeout; got != 30*time.Second {
 		t.Errorf("figures timeout = %v, want 30s", got)
 	}

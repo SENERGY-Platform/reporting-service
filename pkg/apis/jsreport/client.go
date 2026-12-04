@@ -235,6 +235,8 @@ func (j *Client) GetTemplateById(templateId string, authString string) (template
 	template.Name = resp.Name
 	template.Type = TypeMap[resp.Recipe]
 	template.Helpers = lib.AuthorTemplateHelpers(resp.Helpers)
+	// the folder tells an own template from a standard one
+	template.FolderShortId = resp.Folder.ShortId
 	key := descriptionKey{name: resp.Name, folderShortId: resp.Folder.ShortId}
 	texts := j.loadTemplateTexts([]descriptionKey{key}, authString)[key]
 	template.Description = texts.description

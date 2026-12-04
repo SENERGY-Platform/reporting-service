@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	connectionLogModels "github.com/SENERGY-Platform/connection-log/pkg/model"
 	snrgyModels "github.com/SENERGY-Platform/models/go/models"
+	permV2 "github.com/SENERGY-Platform/permissions-v2/pkg/client"
 	"github.com/SENERGY-Platform/reporting-service/lib"
 	"github.com/SENERGY-Platform/reporting-service/pkg/apis/anomaly_detection"
 	"github.com/SENERGY-Platform/reporting-service/pkg/apis/connection_log"
@@ -69,6 +71,9 @@ type Client struct {
 	DeviceRepository *device_repository.Client
 	// Anomalies is nil without ANOMALY_DETECTION_URL, which makes an anomalyQuery fail.
 	Anomalies *anomaly_detection.Client
+	// Permissions holds who may read, change and share a template or a report. The
+	// service refuses every one of those decisions without it.
+	Permissions Permissions
 	// now is the clock of a run, replaceable in tests.
 	now func() time.Time
 	// jobs is shared between the api handlers and the report job workers. It is a
@@ -76,14 +81,18 @@ type Client struct {
 	jobs *jobQueue
 }
 
-// NewClient creates a new client with the given reporting driver.
+// NewClient creates a new client with the given reporting driver and permissions.
 //
 // Parameters:
 // - driver: The reporting driver to use.
+// - permissions: The permissions-v2 client that decides who may read and change what.
 //
 // Returns:
 // - client: The newly created client.
-func NewClient(driver ReportingDriver, config *config.Config) *Client {
+func NewClient(driver ReportingDriver, config *config.Config, permissions Permissions) *Client {
+	// Wrapped here and not at the call sites, so that the start and the backfill run
+	// under the same deadline as a request.
+	permissions = newBoundedPermissions(permissions, permissionsTimeout)
 	dbClient := senergy_db_v3.NewClient(
 		config.SNRGY.Url,
 		config.SNRGY.Port,
@@ -97,7 +106,7 @@ func NewClient(driver ReportingDriver, config *config.Config) *Client {
 		config.SNRGY.Port,
 	)
 	timeout := FiguresTimeout(config)
-	client := &Client{Driver: driver, DBClient: dbClient, Config: config, DeviceManager: deviceManagerClient, ConnectionLog: connectionLogClient, jobs: newJobQueue()}
+	client := &Client{Driver: driver, DBClient: dbClient, Config: config, DeviceManager: deviceManagerClient, ConnectionLog: connectionLogClient, Permissions: permissions, jobs: newJobQueue()}
 	// A locationQuery needs the device repository without figures.
 	client.DeviceRepository = device_repository.NewClient(config.SNRGY.Url, config.SNRGY.Port, timeout)
 	if config.Figures.Url != "" {
@@ -107,36 +116,6 @@ func NewClient(driver ReportingDriver, config *config.Config) *Client {
 		client.Anomalies = anomaly_detection.NewClient(config.AnomalyDetection.Url, timeout)
 	}
 	return client
-}
-
-// GetTemplates retrieves a list of available report templates.
-//
-// Returns a slice of Template objects and an error if the operation fails.
-func (r *Client) GetTemplates(authTokenString string) (templates []lib.Template, err error) {
-	templates, err = r.Driver.GetTemplates(authTokenString)
-	if err != nil {
-		return
-	}
-	r.markOwnTemplates(templates, authTokenString)
-	return
-}
-
-// GetTemplateById retrieves a template by its ID.
-//
-// Parameters:
-// - id: The ID of the template to retrieve.
-//
-// Returns:
-// - template: The retrieved template.
-// - err: An error if the retrieval fails.
-func (r *Client) GetTemplateById(id string, authString string) (template lib.Template, err error) {
-	template, err = r.Driver.GetTemplateById(id, authString)
-	return
-}
-
-func (r *Client) GetTemplatePreviewById(id string, authString string) (content []byte, contentType string, fileTypeExtension string, err error) {
-	content, contentType, fileTypeExtension, err = r.Driver.GetTemplatePreview(id, authString)
-	return
 }
 
 // CreateReportFile creates a report file with the given ID and data.
@@ -158,6 +137,12 @@ func (r *Client) CreateReportFile(reportRequest lib.Report, authTokenString stri
 func (r *Client) CreateReportFileWithProgress(reportRequest lib.Report, authTokenString string, onStep func(step string)) (resultReport lib.Report, reportFileId string, err error) {
 	reportRequest, err = r.ensureReportModel(reportRequest, authTokenString)
 	if err != nil {
+		return
+	}
+
+	// Checked against the name, because that is what the engine resolves the template
+	// by; the id the report carries does not have to name the same template.
+	if err = r.assertReportTemplateReadable(reportRequest.TemplateName, authTokenString); err != nil {
 		return
 	}
 
@@ -192,11 +177,18 @@ func (r *Client) CreateReportFileWithProgress(reportRequest lib.Report, authToke
 // render, not what has been rendered before.
 func (r *Client) ensureReportModel(reportRequest lib.Report, authTokenString string) (report lib.Report, err error) {
 	if reportRequest.Id != "" {
-		stored, e := r.GetReportModel(reportRequest.Id, authTokenString)
+		// A run appends a report file to the report, so it needs the right to write it
+		// and not only to read it.
+		stored, e := r.reportWithPermission(reportRequest.Id, authTokenString, permV2.Write)
 		if e != nil && !errors.Is(e, mongo.ErrNoDocuments) {
 			return report, e
 		}
 		if stored.Id != "" {
+			// A run writes the request back, queries and all, so it is refused here
+			// already and not only after the file has been rendered.
+			if e = r.assertMayChange(reportRequest, stored, authTokenString); e != nil {
+				return report, e
+			}
 			reportRequest.ReportFiles = stored.ReportFiles
 			reportRequest.CreatedAt = stored.CreatedAt
 			return reportRequest, nil
@@ -601,8 +593,11 @@ func rollDate(date string, rolling string, offsetMinutes *int) (string, error) {
 // - fileTypeExtension: The file type extension of the report.
 // - err: An error if the operation fails.
 func (r *Client) DownloadReportFile(reportId string, fileId string, authTokenString string) (content []byte, contentType string, fileTypeExtension string, err error) {
-	_, err = r.GetReportModel(reportId, authTokenString)
+	report, err := r.reportWithPermission(reportId, authTokenString, permV2.Read)
 	if err != nil {
+		return
+	}
+	if err = assertFileOfReport(report, fileId); err != nil {
 		return
 	}
 	content, contentType, fileTypeExtension, err = r.Driver.GetReportContent(fileId, authTokenString)
@@ -622,9 +617,17 @@ func (r *Client) DownloadReportFile(reportId string, fileId string, authTokenStr
 // Returns:
 // - err: An error if the operation fails.
 func (r *Client) DeleteCreatedReportFile(reportId string, fileId string, authTokenString string) (err error) {
-	report, err := r.GetReportModel(reportId, authTokenString)
+	// removing a file changes the report, so reading it is not enough
+	report, err := r.reportWithPermission(reportId, authTokenString, permV2.Write)
 	if err != nil {
 		fmt.Println(err.Error())
+		return
+	}
+	if err = assertFileOfReport(report, fileId); err != nil {
+		return
+	}
+	// Both checked before the engine deletes anything, which cannot be undone.
+	if err = r.assertMayChange(report, report, authTokenString); err != nil {
 		return
 	}
 	err = r.Driver.DeleteCreatedReportFile(fileId, authTokenString)
@@ -645,6 +648,22 @@ func (r *Client) DeleteCreatedReportFile(reportId string, fileId string, authTok
 	return
 }
 
+// assertFileOfReport refuses a file that the report does not carry. The permission is
+// held on the report, while the engine knows nothing of reports and hands out any file
+// by its id, so without this check the right to read one report would reach the files
+// of every other. The refusal is a not found, which does not say whether the file
+// exists under some other report.
+func assertFileOfReport(report lib.Report, fileId string) error {
+	if fileId != "" {
+		for _, file := range report.ReportFiles {
+			if file.Id == fileId {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%w: report file %s", lib.ErrReportFileNotFound, fileId)
+}
+
 // SaveReportModel saves a report to the MongoDB database.
 //
 // Parameters:
@@ -659,20 +678,40 @@ func (r *Client) SaveReportModel(report lib.Report, authTokenString string) (sav
 	if err != nil {
 		return
 	}
+	if r.Permissions == nil {
+		return lib.Report{}, errNoPermissions
+	}
 	report.Id = uuid.New().String()
 	report.UserId = claims.GetUserId()
+	if report.UserId == "" {
+		return lib.Report{}, fmt.Errorf("%w: the token names no user", lib.ErrUnauthorized)
+	}
+	// Cron and EmailReceivers need no check here, unlike in UpdateReportModel: the
+	// caller becomes owner and administrator of this report, so a schedule set here
+	// runs under their own rights and reaches no data they may not read anyway.
 	ts, err := calculateNextSchedule(report)
 	if err != nil {
 		return
 	}
 	report.ScheduledFor = ts
 	report.CreatedAt = time.Now()
+	// Written before the report is stored, so a report can never exist without an
+	// owner entry, which would make it unreadable for everyone.
+	_, permErr, code := r.Permissions.SetPermission(permV2.InternalAdminToken, ReportsTopic, report.Id, ownerPermissions(report.UserId))
+	if permErr != nil {
+		return lib.Report{}, permissionError("set the permissions of report "+report.Id, permErr, code)
+	}
 	ctx, cancel := dbCtx()
 	defer cancel()
 	_, err = Reports().InsertOne(ctx, report)
 	if err != nil {
+		// a report that was not stored must not leave a permission entry behind
+		if removeErr, removeCode := r.Permissions.RemoveResource(permV2.InternalAdminToken, ReportsTopic, report.Id); removeErr != nil {
+			util.Logger.Error("could not remove the permissions of a report that was not stored", "error", removeErr, "code", removeCode, "report_id", report.Id)
+		}
 		return lib.Report{}, err
 	}
+	report.MayAdministrate = true
 	savedReport = report
 	return
 }
@@ -686,11 +725,17 @@ func (r *Client) SaveReportModel(report lib.Report, authTokenString string) (sav
 // Returns:
 // - err: An error if the operation fails.
 func (r *Client) UpdateReportModel(report lib.Report, authTokenString string) (err error) {
-	claims, err := jwt.Parse(authTokenString)
+	stored, err := r.reportWithPermission(report.Id, authTokenString, permV2.Write)
 	if err != nil {
-		return
+		return err
 	}
-	report.UserId = claims.GetUserId()
+	// The owner stays whoever created the report: the scheduled runs exchange a token
+	// for them, so a shared editor must not take the schedule over. This is no input
+	// of the caller and is therefore taken over silently rather than refused.
+	report.UserId = stored.UserId
+	if err = r.assertMayChange(report, stored, authTokenString); err != nil {
+		return err
+	}
 	ts, err := calculateNextSchedule(report)
 	if err != nil {
 		return
@@ -698,17 +743,52 @@ func (r *Client) UpdateReportModel(report lib.Report, authTokenString string) (e
 	report.ScheduledFor = ts
 	report.UpdatedAt = time.Now()
 	if report.ReportFiles == nil {
-		oldReport, e := r.GetReportModel(report.Id, authTokenString)
-		if e != nil && !errors.Is(e, mongo.ErrNoDocuments) {
-			return e
-		}
-		report.ReportFiles = oldReport.ReportFiles
-		report.CreatedAt = oldReport.CreatedAt
+		report.ReportFiles = stored.ReportFiles
+		report.CreatedAt = stored.CreatedAt
 	}
 	ctx, cancel := dbCtx()
 	defer cancel()
-	_, err = Reports().ReplaceOne(ctx, bson.M{"_id": report.Id, "userid": claims.GetUserId()}, report, options.Replace().SetUpsert(true))
+	// Not an upsert: a report is only ever created through SaveReportModel, which also
+	// writes its permissions. An id without them does not get this far.
+	_, err = Reports().ReplaceOne(ctx, bson.M{"_id": report.Id}, report)
 	return
+}
+
+// administrateNeededFor says whether an update may only be made by an administrator
+// of the report, and why. A scheduled run renders under the owner's token and mails
+// the result, so a report that carries a cron is closed to an editor completely: its
+// queries decide what is read under a foreign identity, and whoever decides that has
+// to be allowed to switch the schedule off as well. A report without a cron stays
+// open to an editor, except for setting the cron and for the receivers, which is how
+// such a run would be set up in the first place.
+func administrateNeededFor(report lib.Report, stored lib.Report) (needed bool, why string) {
+	switch {
+	case stored.Cron != "":
+		return true, "is scheduled"
+	case report.Cron != "":
+		return true, "would be scheduled"
+	case !slices.Equal(report.EmailReceivers, stored.EmailReceivers):
+		return true, "would mail to other receivers"
+	}
+	return false, ""
+}
+
+// assertMayChange refuses a change that only an administrator of the report may make.
+// The refusal is deliberate: taking the fields over silently would hide from the
+// caller that the report is not theirs to schedule.
+func (r *Client) assertMayChange(report lib.Report, stored lib.Report, authTokenString string) error {
+	needed, why := administrateNeededFor(report, stored)
+	if !needed {
+		return nil
+	}
+	mayAdministrate, err := r.hasPermission(ReportsTopic, report.Id, permV2.Administrate, authTokenString)
+	if err != nil {
+		return err
+	}
+	if !mayAdministrate {
+		return fmt.Errorf("%w: %s %s %s", lib.ErrAccessDenied, ReportsTopic, report.Id, why)
+	}
+	return nil
 }
 
 // DeleteReport deletes a report model and created files by its ID.
@@ -721,15 +801,7 @@ func (r *Client) UpdateReportModel(report lib.Report, authTokenString string) (e
 // Returns:
 // - err: An error if the operation fails.
 func (r *Client) DeleteReport(id string, authTokenString string, admin bool) (err error) {
-	claims, err := jwt.Parse(authTokenString)
-	if err != nil {
-		return
-	}
-	req := bson.M{"_id": id, "userid": claims.GetUserId()}
-	if admin {
-		req = bson.M{"_id": id}
-	}
-	report, err := r.GetReportModel(id, authTokenString)
+	report, err := r.reportForAdmin(id, authTokenString, admin, permV2.Administrate)
 	if err != nil {
 		return
 	}
@@ -741,8 +813,18 @@ func (r *Client) DeleteReport(id string, authTokenString string, admin bool) (er
 	}
 	ctx, cancel := dbCtx()
 	defer cancel()
-	res := Reports().FindOneAndDelete(ctx, req)
-	return res.Err()
+	res := Reports().FindOneAndDelete(ctx, bson.M{"_id": id})
+	if res.Err() != nil {
+		return res.Err()
+	}
+	if r.Permissions != nil {
+		// The report is gone either way, so a permission entry left behind goes to the
+		// log and not to the caller, who cannot act on it.
+		if removeErr, code := r.Permissions.RemoveResource(permV2.InternalAdminToken, ReportsTopic, id); removeErr != nil {
+			util.Logger.Error("report deleted, its permissions were not removed", "error", removeErr, "code", code, "report_id", id)
+		}
+	}
+	return nil
 }
 
 // GetReportModel GetReport retrieves a report from the MongoDB database based on the provided ID and authentication token.
@@ -755,17 +837,44 @@ func (r *Client) DeleteReport(id string, authTokenString string, admin bool) (er
 // - report: A Report struct representing the retrieved report.
 // - err: An error if the operation fails.
 func (r *Client) GetReportModel(id string, authTokenString string) (report lib.Report, err error) {
-	claims, err := jwt.Parse(authTokenString)
-	if err != nil {
-		return
-	}
-	ctx, cancel := dbCtx()
-	defer cancel()
-	err = Reports().FindOne(ctx, bson.M{"_id": id, "userid": claims.GetUserId()}).Decode(&report)
+	report, err = r.reportWithPermission(id, authTokenString, permV2.Read)
 	if err != nil {
 		return lib.Report{}, err
 	}
-	return
+	administrate, err := r.hasPermission(ReportsTopic, id, permV2.Administrate, authTokenString)
+	if err != nil {
+		return lib.Report{}, err
+	}
+	report.MayAdministrate = administrate
+	return report, nil
+}
+
+// reportWithPermission reads a report after checking that the caller holds the
+// permission on it. The stored document is no longer filtered by owner, because a
+// shared report belongs to someone else.
+func (r *Client) reportWithPermission(id string, authTokenString string, permission permV2.Permission) (lib.Report, error) {
+	if err := r.checkPermission(ReportsTopic, id, permission, authTokenString); err != nil {
+		return lib.Report{}, err
+	}
+	return readReport(id)
+}
+
+// reportForAdmin is reportWithPermission, except that an admin call skips the check
+// the same way it used to skip the owner filter.
+func (r *Client) reportForAdmin(id string, authTokenString string, admin bool, permission permV2.Permission) (lib.Report, error) {
+	if admin {
+		return readReport(id)
+	}
+	return r.reportWithPermission(id, authTokenString, permission)
+}
+
+func readReport(id string) (report lib.Report, err error) {
+	ctx, cancel := dbCtx()
+	defer cancel()
+	if err = Reports().FindOne(ctx, bson.M{"_id": id}).Decode(&report); err != nil {
+		return lib.Report{}, err
+	}
+	return report, nil
 }
 
 // GetReportModels retrieves a list of reports from the MongoDB database based on the provided authentication token and query arguments.
@@ -779,20 +888,29 @@ func (r *Client) GetReportModel(id string, authTokenString string) (report lib.R
 // - reports: A slice of Report structs representing the retrieved reports.
 // - err: An error if the operation fails.
 func (r *Client) GetReportModels(authTokenString string, args map[string][]string, admin bool) (reports []lib.Report, err error) {
-	claims, err := jwt.Parse(authTokenString)
-	if err != nil {
-		return
-	}
 	opt, err := reportListOptions(args)
 	if err != nil {
 		return nil, err
 	}
-	req := bson.M{"userid": claims.GetUserId()}
-	if val, ok := args["search"]; ok && len(val) > 0 {
-		req = bson.M{"userid": claims.GetUserId(), "_id": primitive.Regex{Pattern: regexp.QuoteMeta(val[0]), Options: "i"}}
-	}
-	if admin {
-		req = bson.M{}
+	var administrable map[string]bool
+	req := bson.M{}
+	if !admin {
+		// A failing lookup removes the whole answer rather than listing nothing or,
+		// worse, everything.
+		var ids []string
+		if ids, err = r.accessibleIdList(ReportsTopic, permV2.Read, authTokenString); err != nil {
+			return nil, err
+		}
+		if administrable, err = r.permittedAmong(ReportsTopic, ids, permV2.Administrate, authTokenString); err != nil {
+			return nil, err
+		}
+		req = bson.M{"_id": bson.M{"$in": ids}}
+		if val, ok := args["search"]; ok && len(val) > 0 {
+			req = bson.M{"$and": []bson.M{
+				{"_id": bson.M{"$in": ids}},
+				{"_id": primitive.Regex{Pattern: regexp.QuoteMeta(val[0]), Options: "i"}},
+			}}
+		}
 	}
 	ctx, cancel := dbCtx()
 	defer cancel()
@@ -809,6 +927,9 @@ func (r *Client) GetReportModels(authTokenString string, args map[string][]strin
 		if err != nil {
 			return nil, err
 		}
+		// An admin listing skips every check, so it may administrate each of them.
+		// Saying otherwise would make a user interface hide deleting and sharing.
+		elem.MayAdministrate = admin || administrable[elem.Id]
 		reports = append(reports, elem)
 	}
 	return reports, cur.Err()

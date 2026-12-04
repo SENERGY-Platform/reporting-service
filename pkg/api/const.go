@@ -27,8 +27,13 @@ const (
 )
 
 const (
-	MessageSomethingWrong = "something went wrong"
-	MessageParseError     = "failed to parse request"
-	MessageJobNotFound    = "report job not found"
-	MessageUnauthorized   = "report engine rejected the authorization"
+	MessageSomethingWrong     = "something went wrong"
+	MessageParseError         = "failed to parse request"
+	MessageJobNotFound        = "report job not found"
+	MessageReportNotFound     = "report not found"
+	MessageReportFileNotFound = "report file not found"
+	MessageUnauthorized       = "report engine rejected the authorization"
+	// MessageReportAccessDenied is the refusal of a report. The template endpoints have
+	// their own sentence, so a client is never told about a template it did not ask for.
+	MessageReportAccessDenied = "no access to this report"
 )

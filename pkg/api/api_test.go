@@ -48,7 +48,7 @@ func TestMain(m *testing.M) {
 // the /report/:id wildcard, which is exactly the kind of neighbourhood a router
 // tree can refuse to build.
 func TestCreateServerRegistersRoutes(t *testing.T) {
-	engine, err := CreateServer(&config.Config{ServerPort: 8080, URLPrefix: "/reporting"}, &report_engine.Client{})
+	engine, err := CreateServer(&config.Config{ServerPort: 8080, URLPrefix: "/reporting"}, &report_engine.Client{Permissions: newPermissionsStub()})
 	if err != nil {
 		t.Fatalf("could not create server: %v", err)
 	}
