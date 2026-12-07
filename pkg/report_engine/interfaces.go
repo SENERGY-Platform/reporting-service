@@ -33,8 +33,9 @@ type ReportingDriver interface {
 	// - reportId: The ID of the created report.
 	// - reportType: The type of the created report.
 	// - reportLink: A link to the created report.
+	// - nothingToSend: true if the template flagged the rendered report as having nothing to report.
 	// - err: An error if the operation fails.
-	CreateReport(reportName string, templateName string, data map[string]interface{}, authString string) (reportId string, reportType string, reportLink string, err error)
+	CreateReport(reportName string, templateName string, data map[string]interface{}, authString string) (reportId string, reportType string, reportLink string, nothingToSend bool, err error)
 	// GetReportContent retrieves the content of the report with the given ID.
 	//
 	// Parameters:

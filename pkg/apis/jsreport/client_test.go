@@ -63,7 +63,7 @@ func TestUnauthorizedIsReportedAsSuchNotAsAJSONError(t *testing.T) {
 			return err
 		},
 		"CreateReport": func(c *Client) error {
-			_, _, _, err := c.CreateReport("report", "template", nil, "Bearer t")
+			_, _, _, _, err := c.CreateReport("report", "template", nil, "Bearer t")
 			return err
 		},
 	}
@@ -205,7 +205,7 @@ func TestCreateReportReadsTheHeadersOfTheCreatedFile(t *testing.T) {
 	t.Cleanup(srv.Close)
 	client := &Client{BaseUrl: srv.URL, HttpClient: resty.New()}
 
-	id, contentType, link, err := client.CreateReport("report", "template", nil, "Bearer t")
+	id, contentType, link, nothingToSend, err := client.CreateReport("report", "template", nil, "Bearer t")
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -218,6 +218,32 @@ func TestCreateReportReadsTheHeadersOfTheCreatedFile(t *testing.T) {
 	}
 	if link != "http://jsreport/reports/f1" {
 		t.Errorf("link = %q, want the permanent link", link)
+	}
+	if nothingToSend {
+		t.Error("nothingToSend = true without the header")
+	}
+}
+
+func TestCreateReportReadsTheNothingToSendHeader(t *testing.T) {
+	for header, want := range map[string]bool{"true": true, "TRUE": true, "false": false, "": false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Report-Id", "f1")
+			if header != "" {
+				w.Header().Set(NothingToSendHeader, header)
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		client := &Client{BaseUrl: srv.URL, HttpClient: resty.New()}
+
+		_, _, _, got, err := client.CreateReport("report", "template", nil, "Bearer t")
+
+		srv.Close()
+		if err != nil {
+			t.Fatalf("header %q: unexpected error: %v", header, err)
+		}
+		if got != want {
+			t.Errorf("header %q: nothingToSend = %v, want %v", header, got, want)
+		}
 	}
 }
 

@@ -128,13 +128,16 @@ func NewClient(driver ReportingDriver, config *config.Config, permissions Permis
 // Returns:
 // - err: An error if the operation fails.
 func (r *Client) CreateReportFile(reportRequest lib.Report, authTokenString string) (resultReport lib.Report, reportFileId string, err error) {
-	return r.CreateReportFileWithProgress(reportRequest, authTokenString, nil)
+	resultReport, reportFileId, _, err = r.CreateReportFileWithProgress(reportRequest, authTokenString, nil)
+	return
 }
 
 // CreateReportFileWithProgress does the same as CreateReportFile and reports the
 // step it is working on through onStep, which lets a caller expose progress while
-// the report is being built. onStep may be nil.
-func (r *Client) CreateReportFileWithProgress(reportRequest lib.Report, authTokenString string, onStep func(step string)) (resultReport lib.Report, reportFileId string, err error) {
+// the report is being built. onStep may be nil. nothingToSend is true when the
+// template flagged the rendered file as having nothing to report; the file is stored
+// all the same.
+func (r *Client) CreateReportFileWithProgress(reportRequest lib.Report, authTokenString string, onStep func(step string)) (resultReport lib.Report, reportFileId string, nothingToSend bool, err error) {
 	reportRequest, err = r.ensureReportModel(reportRequest, authTokenString)
 	if err != nil {
 		return
@@ -155,7 +158,7 @@ func (r *Client) CreateReportFileWithProgress(reportRequest lib.Report, authToke
 
 	// create the actual report file using the underlying driver
 	reportStep(onStep, lib.ReportJobStepRendering)
-	reportFileId, reportFileType, reportFileLink, err := r.Driver.CreateReport(reportRequest.Name, reportRequest.TemplateName, reportData, authTokenString)
+	reportFileId, reportFileType, reportFileLink, nothingToSend, err := r.Driver.CreateReport(reportRequest.Name, reportRequest.TemplateName, reportData, authTokenString)
 	if err != nil {
 		return
 	}

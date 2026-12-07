@@ -87,8 +87,8 @@ func (stubDriver) GetTemplates(string) ([]lib.Template, error) { return nil, nil
 func (stubDriver) GetTemplateById(string, string) (lib.Template, error) {
 	return lib.Template{}, nil
 }
-func (stubDriver) CreateReport(string, string, map[string]interface{}, string) (string, string, string, error) {
-	return "file-1", "application/pdf", "link", nil
+func (stubDriver) CreateReport(string, string, map[string]interface{}, string) (string, string, string, bool, error) {
+	return "file-1", "application/pdf", "link", false, nil
 }
 func (stubDriver) GetReportContent(string, string) ([]byte, string, string, error) {
 	return nil, "", "", nil

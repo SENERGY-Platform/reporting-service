@@ -137,6 +137,8 @@ type fakeDriver struct {
 	// renderDelay simulates a report that takes a while to build.
 	renderDelay time.Duration
 	deleted     []string
+	// nothingToSend makes every render come back flagged as having nothing to report.
+	nothingToSend bool
 }
 
 type fakeRender struct {
@@ -146,14 +148,14 @@ type fakeRender struct {
 	Data         map[string]interface{}
 }
 
-func (d *fakeDriver) CreateReport(reportName string, templateName string, data map[string]interface{}, _ string) (string, string, string, error) {
+func (d *fakeDriver) CreateReport(reportName string, templateName string, data map[string]interface{}, _ string) (string, string, string, bool, error) {
 	if d.renderDelay > 0 {
 		time.Sleep(d.renderDelay)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.renderErr != nil {
-		return "", "", "", d.renderErr
+		return "", "", "", false, d.renderErr
 	}
 	render := fakeRender{
 		FileId:       "file-" + reportName + "-" + time.Now().Format("150405.000000000"),
@@ -162,7 +164,7 @@ func (d *fakeDriver) CreateReport(reportName string, templateName string, data m
 		Data:         data,
 	}
 	d.rendered = append(d.rendered, render)
-	return render.FileId, "application/pdf", "link/" + render.FileId, nil
+	return render.FileId, "application/pdf", "link/" + render.FileId, d.nothingToSend, nil
 }
 
 func (d *fakeDriver) renders() []fakeRender {

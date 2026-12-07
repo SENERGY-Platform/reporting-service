@@ -48,6 +48,10 @@ var TypeMap = map[string]string{
 // jsreport validates the forwarded user token against its configured authorization
 // server, so this means that server considered the token invalid — most commonly
 // because the introspecting client is not in the audience of the token.
+// NothingToSendHeader is the response header a template sets to "true" through
+// res.meta.headers in its script when the rendered report has nothing to report.
+const NothingToSendHeader = "X-Report-Nothing-To-Send"
+
 var ErrUnauthorized = fmt.Errorf("jsreport-unauthorized: %w", lib.ErrUnauthorized)
 
 // checkResponse turns a failed answer from jsreport into an error naming the
@@ -303,8 +307,9 @@ func getJsonKeysAndTypes(jsonData map[string]interface{}) (result map[string]lib
 // - reportId: The ID of the created report.
 // - reportType: The type of the created report.
 // - reportLink: The permanent link of the created report.
+// - nothingToSend: whether the template set the NothingToSendHeader response header to "true".
 // - err: An error if the creation fails.
-func (j *Client) CreateReport(reportName string, templateName string, data map[string]interface{}, authString string) (reportId string, reportType string, reportLink string, err error) {
+func (j *Client) CreateReport(reportName string, templateName string, data map[string]interface{}, authString string) (reportId string, reportType string, reportLink string, nothingToSend bool, err error) {
 	if reportName == "" {
 		reportName = "report"
 	}
@@ -322,8 +327,9 @@ func (j *Client) CreateReport(reportName string, templateName string, data map[s
 		return
 	}
 	if err = checkResponse(response); err != nil {
-		return "", "", "", err
+		return "", "", "", false, err
 	}
+	nothingToSend = strings.EqualFold(response.Header().Get(NothingToSendHeader), "true")
 	reportLink = response.Header().Get("Permanent-Link")
 	reportType = response.Header().Get("Content-Type")
 	reportId = response.Header().Get("Report-Id")

@@ -273,7 +273,7 @@ func (r *Client) executeJob(ctx context.Context, job lib.ReportJob) {
 		return
 	}
 
-	report, reportFileId, err := r.CreateReportFileWithProgress(job.Request, token.Token, func(step string) {
+	report, reportFileId, nothingToSend, err := r.CreateReportFileWithProgress(job.Request, token.Token, func(step string) {
 		r.setJobStep(job.Id, step)
 	})
 	if err != nil {
@@ -282,7 +282,9 @@ func (r *Client) executeJob(ctx context.Context, job lib.ReportJob) {
 		return
 	}
 
-	if job.SendEmail {
+	if job.SendEmail && nothingToSend {
+		util.Logger.Info("not emailing report, the template has nothing to report", "job_id", job.Id, "report_id", report.Id)
+	} else if job.SendEmail {
 		r.setJobStep(job.Id, lib.ReportJobStepEmailing)
 		if _, err = r.EmailReport(reportFileId, report, token.Token); err != nil {
 			util.Logger.Error("could not email report", "error", err, "job_id", job.Id)

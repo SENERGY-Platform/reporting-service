@@ -19,9 +19,13 @@ package report_engine
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	sb_config_types "github.com/SENERGY-Platform/go-service-base/config-hdl/types"
 	"github.com/SENERGY-Platform/reporting-service/lib"
 	"go.mongodb.org/mongo-driver/bson"
 )
@@ -305,6 +309,76 @@ func TestRunningJobRendersTheReportAndReportsDone(t *testing.T) {
 	}
 	if report.ReportFiles[0].Id != finished.ReportFileId {
 		t.Errorf("report file %q does not match the job's %q", report.ReportFiles[0].Id, finished.ReportFileId)
+	}
+}
+
+// mailpitStub counts the mails a job sends.
+func mailpitStub(t *testing.T) (url string, sent *atomic.Int32) {
+	t.Helper()
+	sent = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sent.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, sent
+}
+
+// runEmailJob queues a job that is to send an e-mail, runs it and returns the
+// finished job together with the number of mails that were sent.
+func runEmailJob(t *testing.T, driver *fakeDriver) (lib.ReportJob, int32) {
+	t.Helper()
+	client := testClient(t, driver)
+	mailURL, sent := mailpitStub(t)
+	client.Config.Mail.MailpitUrl = sb_config_types.Secret(mailURL)
+	token := testToken(t, "user-1")
+
+	report, err := client.SaveReportModel(lib.Report{
+		Name:           "Ausfaelle",
+		TemplateName:   "failures",
+		EmailReceivers: []string{"a@example.com"},
+	}, token)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err = client.insertReportJob(lib.ReportJob{ReportId: report.Id, UserId: "user-1", Request: report, SendEmail: true}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	job := runOneJob(t, client)
+
+	finished, err := client.GetReportJob(job.Id, token)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return finished, sent.Load()
+}
+
+func TestRunningJobEmailsTheReport(t *testing.T) {
+	requireMongo(t)
+
+	finished, mails := runEmailJob(t, &fakeDriver{})
+
+	if finished.Status != lib.ReportJobDone {
+		t.Fatalf("status = %q, error = %q, want %q", finished.Status, finished.Error, lib.ReportJobDone)
+	}
+	if mails != 1 {
+		t.Errorf("sent %d mails, want 1", mails)
+	}
+}
+
+func TestRunningJobSkipsTheEmailWhenThereIsNothingToSend(t *testing.T) {
+	requireMongo(t)
+
+	finished, mails := runEmailJob(t, &fakeDriver{nothingToSend: true})
+
+	if finished.Status != lib.ReportJobDone {
+		t.Fatalf("status = %q, error = %q, want %q", finished.Status, finished.Error, lib.ReportJobDone)
+	}
+	if finished.ReportFileId == "" {
+		t.Error("the report file was not stored")
+	}
+	if mails != 0 {
+		t.Errorf("sent %d mails, want none", mails)
 	}
 }
 

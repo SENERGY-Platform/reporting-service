@@ -49,6 +49,20 @@ user, which is how a client picks the status up again after a reload.
 Scheduled reports go through the same queue, so both entry points share one
 concurrency limit against jsreport and the Timescale wrapper.
 
+## Nothing to report
+
+A template can keep a run from sending its e-mail by setting a response header in
+its jsreport script:
+
+```js
+function afterRender(req, res) {
+  if (nothingToReport(req.data)) res.meta.headers['X-Report-Nothing-To-Send'] = 'true'
+}
+```
+
+The report file is stored as usual and the job ends `done`, only the e-mail of a
+scheduled run is skipped, with one log line. Runs without e-mail are unaffected.
+
 ## Configuration
 
 | Variable | Meaning |
