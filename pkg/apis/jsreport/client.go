@@ -44,14 +44,14 @@ var TypeMap = map[string]string{
 	"html-to-xlsx": "Excel",
 }
 
-// ErrUnauthorized reports that jsreport did not accept the token it was given.
-// jsreport validates the forwarded user token against its configured authorization
-// server, so this means that server considered the token invalid — most commonly
-// because the introspecting client is not in the audience of the token.
 // NothingToSendHeader is the response header a template sets to "true" through
 // res.meta.headers in its script when the rendered report has nothing to report.
 const NothingToSendHeader = "X-Report-Nothing-To-Send"
 
+// ErrUnauthorized reports that jsreport did not accept the token it was given.
+// jsreport validates the forwarded user token against its configured authorization
+// server, so this means that server considered the token invalid — most commonly
+// because the introspecting client is not in the audience of the token.
 var ErrUnauthorized = fmt.Errorf("jsreport-unauthorized: %w", lib.ErrUnauthorized)
 
 // checkResponse turns a failed answer from jsreport into an error naming the
