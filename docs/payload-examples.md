@@ -277,6 +277,55 @@ is the device's nickname, else its name, else its id; `values` follow
 With `"deviceGroupMode": "aggregate", "aggregation": "sum"` the same object
 yields `"consumption": [5, 7, 9]`.
 
+### Per device by column name
+
+`per_device` needs a device group and a `criteria`, so it cannot read a column
+that no function and aspect describe, such as a meter number. For that, build
+the per-device list by hand: an `array` with `children`, one `object` per
+device, each holding the id as a literal and a single-device `query` selecting
+the column by `name`. The child keys must be integers (`"0"`, `"1"`, ...), they
+give the order, and any other key fails the report.
+
+```json
+{
+  "meterNumbers": {
+    "name": "meterNumbers",
+    "valueType": "array",
+    "children": {
+      "0": {
+        "name": "0",
+        "valueType": "object",
+        "fields": {
+          "deviceId": {"name": "deviceId", "valueType": "string", "value": "urn:infai:ses:device:a"},
+          "values": {
+            "name": "values",
+            "valueType": "array",
+            "query": {
+              "deviceId": "urn:infai:ses:device:a",
+              "serviceId": "urn:infai:ses:service:a",
+              "columns": [{"name": "sensor.obis.obis_0_0_0", "groupType": "last"}],
+              "time": {"last": "30d"},
+              "groupTime": "1d",
+              "orderDirection": "desc"
+            },
+            "queryOptions": {"resultObject": "array"}
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+The template receives `[{"deviceId": "urn:infai:ses:device:a", "values": [["<time>", 12345678], ...]}]`.
+A device without data in the window keeps its entry. Its `values` are empty,
+`null` or `[]`, so the template has to accept both.
+
+A field with a literal `value` is passed on only for the `valueType`s `string`,
+`int`, `float`, `float64` and `array`. Any other type, `bool` included, is
+dropped without an error (read from `setReportFileData` in
+`pkg/report_engine/client.go`, not observed). Pass a flag as the string `"true"`.
+
 ### Figures queries
 
 An object with a `figuresQuery` is resolved from the figures service instead of the
