@@ -74,6 +74,9 @@ type Client struct {
 	// Permissions holds who may read, change and share a template or a report. The
 	// service refuses every one of those decisions without it.
 	Permissions Permissions
+	// Tokens obtains user tokens from keycloak for the report jobs. It is created once
+	// per process by NewTokenSource and caches the tokens it hands out.
+	Tokens *jwt.JWTGrantTokenSource
 	// now is the clock of a run, replaceable in tests.
 	now func() time.Time
 	// jobs is shared between the api handlers and the report job workers. It is a

@@ -85,6 +85,12 @@ func main() {
 	http.DefaultClient.Timeout = 30 * time.Second
 
 	client := report_engine.NewClient(jsreport.NewJSReportClient(cfg.JSReport.Url, cfg.JSReport.Port), cfg, permV2.New(cfg.PermissionsV2Url))
+	client.Tokens, err = report_engine.NewTokenSource(cfg)
+	if err != nil {
+		util.Logger.Error("could not create the keycloak token source", "error", err)
+		ec = 1
+		return
+	}
 
 	// Without the topics nothing can be checked or shared, so the service must not
 	// serve a single request.

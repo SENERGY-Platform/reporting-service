@@ -69,6 +69,9 @@ type KeycloakConfig struct {
 	Url          string                 `json:"url" env_var:"KEYCLOAK_URL"`
 	ClientId     string                 `json:"client_id" env_var:"KEYCLOAK_CLIENT_ID"`
 	ClientSecret sb_config_types.Secret `json:"client_secret" env_var:"KEYCLOAK_CLIENT_SECRET"`
+	// AssertionKeys are EC P-256 private keys as PEM. With them user tokens are obtained
+	// with the JWT authorization grant, without them with the legacy token exchange.
+	AssertionKeys sb_config_types.Secret `json:"assertion_keys" env_var:"KEYCLOAK_ASSERTION_KEYS"`
 }
 
 type MailConfig struct {

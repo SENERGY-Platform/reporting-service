@@ -259,14 +259,10 @@ func (r *Client) executeJob(ctx context.Context, job lib.ReportJob) {
 
 	util.Logger.Info("creating report file", "job_id", job.Id, "report_id", job.ReportId)
 
-	// A fresh token is exchanged instead of carrying the one from the request, so
-	// a long running job cannot fail halfway through on an expired token.
-	token, _, err := jwt.ExchangeUserToken(
-		r.Config.Keycloak.Url,
-		r.Config.Keycloak.ClientId,
-		r.Config.Keycloak.ClientSecret.Value(),
-		job.UserId,
-	)
+	// A token is obtained from the token source instead of carrying the one from the
+	// request, so a long running job cannot fail halfway through on an expired token.
+	// The source caches a token until shortly before it expires.
+	token, err := r.userToken(job.UserId)
 	if err != nil {
 		util.Logger.Error("could not exchange user token", "error", err, "job_id", job.Id)
 		r.finishJob(job.Id, "", errors.New("could not authenticate for report creation"))

@@ -205,22 +205,27 @@ func testClient(t *testing.T, driver *fakeDriver) *Client {
 func testClientWithPermissions(t *testing.T, driver ReportingDriver, permissions Permissions) *Client {
 	t.Helper()
 	keycloak := keycloakStub(t)
+	cfg := &config.Config{
+		Keycloak: config.KeycloakConfig{
+			Url:          keycloak.URL,
+			ClientId:     "reporting-service",
+			ClientSecret: "secret",
+		},
+		SchedulerTickerDuration: "1m",
+		ReportJobWorkers:        1,
+		ReportJobStaleAfter:     "2m",
+		ReportJobRetention:      "168h",
+	}
+	tokens, err := NewTokenSource(cfg)
+	if err != nil {
+		t.Fatalf("could not create token source: %v", err)
+	}
 	return &Client{
 		Driver:      driver,
 		Permissions: permissions,
-		Config: &config.Config{
-			Keycloak: config.KeycloakConfig{
-				Url:          keycloak.URL,
-				ClientId:     "reporting-service",
-				ClientSecret: "secret",
-			},
-			SchedulerTickerDuration: "1m",
-			ReportJobWorkers:        1,
-			ReportJobStaleAfter:     "2m",
-			ReportJobRetention:      "168h",
-		},
-		jobs: newJobQueue(),
-	}
+		Config:      cfg,
+		Tokens:      tokens,
+		jobs:        newJobQueue()}
 }
 
 // permissionsStub stands in for permissions-v2. It keeps the entries that were
