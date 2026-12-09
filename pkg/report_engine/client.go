@@ -252,6 +252,15 @@ func (r *Client) setReportFileData(data map[string]lib.ReportObject, authToken s
 			resultData[key] = anomalyResult
 			continue
 		}
+		if value.ThingQuery != nil {
+			var thingResult lib.ThingResult
+			thingResult, err = r.thingData(authToken, *value.ThingQuery)
+			if err != nil {
+				return nil, fmt.Errorf("report object %s: %w", key, err)
+			}
+			resultData[key] = thingResult
+			continue
+		}
 		switch value.ValueType {
 		case "string", "int", "float", "float64":
 			if value.Value != nil {

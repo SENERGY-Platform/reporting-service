@@ -586,6 +586,60 @@ without an anomaly is not in `byDevice`, so check for its absence. At most 5000
 anomalies are read. If there are more, `truncated` is `true` and the newest 5000 are
 returned.
 
+### Thing queries
+
+An object with a `thingQuery` is resolved from the device repository with the token of
+the run, so it lists the things that user may read. Only things of kind `meter` are
+returned. It needs no `FIGURES_URL`. `valueType` is `object`, and `{}` is the only form,
+there are no options yet.
+
+```json
+{
+  "things": {
+    "name": "things",
+    "valueType": "object",
+    "thingQuery": {}
+  }
+}
+```
+
+What the template receives as `things`:
+
+```json
+{
+  "things": [
+    {
+      "id": "urn:infai:ses:thing:1",
+      "name": "Meter 1",
+      "kind": "meter",
+      "device_links": [
+        {
+          "id": "link-1",
+          "device_id": "urn:infai:ses:device:1",
+          "from": "2026-01-01T00:00:00Z",
+          "until": "2026-03-01T00:00:00Z",
+          "readings": [{ "service_id": "urn:infai:ses:service:1", "column": "value", "from_value": 0, "until_value": 1234.5 }]
+        },
+        {
+          "id": "link-2",
+          "device_id": "urn:infai:ses:device:1",
+          "from": "2026-03-01T00:00:00Z",
+          "until": null,
+          "readings": [{ "service_id": "urn:infai:ses:service:1", "column": "value", "from_value": 0 }],
+          "factor": 40
+        }
+      ]
+    }
+  ]
+}
+```
+
+The entries keep the field names of the device repository and are sorted by id. A link
+covers the half-open period `[from, until)`, `until` is `null` while it is open, and
+`factor` is absent for 1. A swap that keeps the device shows as one link ending and
+the next one of the same device starting at the same instant. `until_value` is the
+counter at removal, `from_value` the counter of the next meter at installation.
+
 ## Writing templates
 
 Needs `TEMPLATE_FOLDER` and `TEMPLATE_AUTHOR_ROLE` (otherwise `404`) and the

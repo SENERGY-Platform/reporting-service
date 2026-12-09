@@ -26,6 +26,7 @@ import (
 	"time"
 
 	anomalyDetection "github.com/SENERGY-Platform/reporting-service/pkg/apis/anomaly_detection"
+	deviceRepository "github.com/SENERGY-Platform/reporting-service/pkg/apis/device_repository"
 	timescaleModels "github.com/SENERGY-Platform/timescale-wrapper/pkg/model"
 )
 
@@ -89,6 +90,7 @@ type ReportObject struct {
 	FiguresQuery  *FiguresQuery                          `json:"figuresQuery,omitempty"`
 	LocationQuery *LocationQuery                         `json:"locationQuery,omitempty"`
 	AnomalyQuery  *AnomalyQuery                          `json:"anomalyQuery,omitempty"`
+	ThingQuery    *ThingQuery                            `json:"thingQuery,omitempty"`
 	Fields        map[string]ReportObject                `json:"fields,omitempty"`
 	Children      map[string]ReportObject                `json:"children,omitempty"`
 }
@@ -169,6 +171,18 @@ type LocationQuery struct {
 	// WithImage is true by default. A plan image is a data url that can be hundreds of
 	// kilobytes, so a report that only needs the device assignment sets it to false.
 	WithImage *bool `json:"withImage,omitempty"`
+}
+
+// ThingQuery asks for the things of the user that stand for a metering point (kind
+// meter), with their device links. It has no options yet, {} is the minimal form. The
+// resolved answer replaces the report object, in the form of ThingResult.
+type ThingQuery struct{}
+
+// ThingResult is what a report object with a thingQuery turns into. The entries keep the
+// field names of the device repository.
+type ThingResult struct {
+	// Things is in id order.
+	Things []deviceRepository.Thing `json:"things"`
 }
 
 // LocationEntry is one location in a LocationResult.

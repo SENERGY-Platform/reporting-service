@@ -186,3 +186,85 @@ func (c *Client) ListLocations(authTokenString string) ([]Location, error) {
 		}
 	}
 }
+
+// ThingKindMeter is the kind of a thing that stands for a metering point. An empty kind
+// is a consumer.
+const ThingKindMeter = "meter"
+
+// ThingReading is the counter reading of a link at installation and, once the link has
+// ended, at removal.
+type ThingReading struct {
+	ServiceId  string   `json:"service_id"`
+	Column     string   `json:"column"`
+	FromValue  float64  `json:"from_value"`
+	UntilValue *float64 `json:"until_value,omitempty"`
+}
+
+// ThingDeviceLink is a period in which a device measured a thing, half-open [From, Until).
+// Until is nil while the link is open. Times stay as the device repository wrote them.
+type ThingDeviceLink struct {
+	Id       string         `json:"id"`
+	DeviceId string         `json:"device_id"`
+	From     string         `json:"from"`
+	Until    *string        `json:"until"`
+	Readings []ThingReading `json:"readings,omitempty"`
+	Factor   *float64       `json:"factor,omitempty"`
+}
+
+type Thing struct {
+	Id          string            `json:"id"`
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind"`
+	DeviceLinks []ThingDeviceLink `json:"device_links"`
+}
+
+const (
+	thingPageSize = 100
+	// maxThings bounds the loop for the same reason as maxLocations.
+	maxThings = 10000
+)
+
+// ListThings reads every thing of the given kind the token may read, in the order of the
+// api (id ascending). The api has no filter for the kind, so the pages are read whole and
+// filtered here, and the offset counts what was read, not what was kept. An empty kind
+// keeps all things, ThingKindMeter keeps the meters.
+func (c *Client) ListThings(authTokenString string, kind string) ([]Thing, error) {
+	things := []Thing{}
+	read := 0
+	for {
+		response, err := c.HttpClient.R().
+			SetHeader("Authorization", authTokenString).
+			SetQueryParam("limit", strconv.Itoa(thingPageSize)).
+			SetQueryParam("offset", strconv.Itoa(read)).
+			SetQueryParam("sort", "id.asc").
+			Get(c.BaseUrl + "/device-repository/things")
+		if err != nil {
+			return nil, err
+		}
+		if response.StatusCode() != http.StatusOK {
+			return nil, &StatusError{Status: response.StatusCode(), Body: util.ShortUpstreamBody(response.String())}
+		}
+		var page []Thing
+		if err = json.Unmarshal(response.Body(), &page); err != nil {
+			return nil, fmt.Errorf("device_repository.client - response unmarshal error: %w", err)
+		}
+		if len(page) == 0 {
+			return things, nil
+		}
+		read += len(page)
+		for _, thing := range page {
+			if kind == "" || thing.Kind == kind {
+				if thing.DeviceLinks == nil {
+					thing.DeviceLinks = []ThingDeviceLink{}
+				}
+				things = append(things, thing)
+			}
+		}
+		if total, convErr := strconv.Atoi(response.Header().Get("X-Total-Count")); convErr == nil && read >= total {
+			return things, nil
+		}
+		if read >= maxThings {
+			return nil, fmt.Errorf("device_repository.client - more than %v things, the service does not seem to page", maxThings)
+		}
+	}
+}

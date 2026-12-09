@@ -788,6 +788,22 @@
         }
     },
     "definitions": {
+        "lib.AnomalyQuery": {
+            "type": "object",
+            "properties": {
+                "handlers": {
+                    "description": "Handlers limits the anomalies to these handlers, empty means all.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "last": {
+                    "description": "Last is required, for example \"7d\". Without a period the service answers with\neverything it ever collected.",
+                    "type": "string"
+                }
+            }
+        },
         "lib.Data": {
             "type": "object",
             "properties": {
@@ -834,22 +850,6 @@
                 }
             }
         },
-        "lib.AnomalyQuery": {
-            "type": "object",
-            "properties": {
-                "handlers": {
-                    "description": "Handlers limits the anomalies to these handlers, empty means all.",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "last": {
-                    "description": "Last is required, for example \"7d\". Without a period the service answers with\neverything it ever collected.",
-                    "type": "string"
-                }
-            }
-        },
         "lib.DeviceQuery": {
             "type": "object",
             "properties": {
@@ -858,15 +858,6 @@
                 },
                 "withConnectionQuality": {
                     "description": "WithConnectionQuality is false by default. When true, the result is an object\nwith the devices, each with its connection quality, and the thresholds used.",
-                    "type": "boolean"
-                }
-            }
-        },
-        "lib.LocationQuery": {
-            "type": "object",
-            "properties": {
-                "withImage": {
-                    "description": "WithImage is true by default. A plan image is a data url that can be hundreds of\nkilobytes, so a report that only needs the device assignment sets it to false.",
                     "type": "boolean"
                 }
             }
@@ -921,6 +912,15 @@
                 },
                 "period": {
                     "$ref": "#/definitions/lib.FiguresPeriod"
+                }
+            }
+        },
+        "lib.LocationQuery": {
+            "type": "object",
+            "properties": {
+                "withImage": {
+                    "description": "WithImage is true by default. A plan image is a data url that can be hundreds of\nkilobytes, so a report that only needs the device assignment sets it to false.",
+                    "type": "boolean"
                 }
             }
         },
@@ -1115,6 +1115,9 @@
                 "queryOptions": {
                     "$ref": "#/definitions/lib.QueryOptions"
                 },
+                "thingQuery": {
+                    "$ref": "#/definitions/lib.ThingQuery"
+                },
                 "value": {},
                 "valueType": {
                     "type": "string"
@@ -1215,6 +1218,9 @@
                     "type": "string"
                 }
             }
+        },
+        "lib.ThingQuery": {
+            "type": "object"
         },
         "model.Direction": {
             "type": "string",

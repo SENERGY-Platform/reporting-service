@@ -209,3 +209,86 @@ func TestListLocationsShortensTheUpstreamBody(t *testing.T) {
 		t.Errorf("the error is %d runes long", len([]rune(err.Error())))
 	}
 }
+
+func fakeThings(n int) []Thing {
+	list := make([]Thing, n)
+	for i := range list {
+		list[i] = Thing{Id: fmt.Sprintf("thing-%03d", i), Name: fmt.Sprintf("Meter %03d", i)}
+		if i%2 == 0 {
+			list[i].Kind = ThingKindMeter
+		}
+	}
+	return list
+}
+
+func thingServer(t *testing.T, all []Thing, requests *int) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*requests++
+		if r.URL.Path != "/device-repository/things" || r.Header.Get("Authorization") != "Bearer t" || r.URL.Query().Get("sort") != "id.asc" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		page := []Thing{}
+		if offset < len(all) {
+			page = all[offset:min(offset+limit, len(all))]
+		}
+		w.Header().Set("X-Total-Count", strconv.Itoa(len(all)))
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestListThingsPagesOverAllThingsAndKeepsTheMeters(t *testing.T) {
+	requests := 0
+	got, err := testClient(thingServer(t, fakeThings(250), &requests).URL).ListThings("Bearer t", ThingKindMeter)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got) != 125 || got[0].Id != "thing-000" || got[124].Id != "thing-248" {
+		t.Fatalf("got %d meters", len(got))
+	}
+	if requests != 3 {
+		t.Errorf("requests = %d, want 3 because the offset counts what was read, not what was kept", requests)
+	}
+}
+
+func TestListThingsWithoutAKindKeepsAll(t *testing.T) {
+	requests := 0
+	got, err := testClient(thingServer(t, fakeThings(150), &requests).URL).ListThings("Bearer t", "")
+	if err != nil || len(got) != 150 {
+		t.Fatalf("got %d, err %v", len(got), err)
+	}
+}
+
+func TestListThingsKeepsTheLinksAsStored(t *testing.T) {
+	body := `[{"id":"t1","name":"M","kind":"meter","device_links":[{"id":"l1","device_id":"d1","from":"2026-01-01T00:00:00Z","until":"2026-02-01T00:00:00Z","readings":[{"service_id":"s","column":"c","from_value":1,"until_value":99.5}],"factor":40},{"id":"l2","device_id":"d1","from":"2026-02-01T00:00:00Z","until":null}]}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Total-Count", "1")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	got, err := testClient(srv.URL).ListThings("Bearer t", ThingKindMeter)
+	if err != nil || len(got) != 1 || len(got[0].DeviceLinks) != 2 {
+		t.Fatalf("got %+v, err %v", got, err)
+	}
+	first, second := got[0].DeviceLinks[0], got[0].DeviceLinks[1]
+	if first.Until == nil || *first.Until != "2026-02-01T00:00:00Z" || *first.Readings[0].UntilValue != 99.5 || *first.Factor != 40 {
+		t.Errorf("first link = %+v", first)
+	}
+	if second.Until != nil || second.DeviceId != "d1" {
+		t.Errorf("second link = %+v", second)
+	}
+}
+
+func TestListThingsReportsAnErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer srv.Close()
+	_, err := testClient(srv.URL).ListThings("Bearer t", ThingKindMeter)
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != 403 {
+		t.Errorf("err = %v", err)
+	}
+}

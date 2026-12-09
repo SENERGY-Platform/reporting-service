@@ -186,3 +186,13 @@ func TestReportObjectReadsALocationQuery(t *testing.T) {
 		t.Errorf("withImage = %v", object.LocationQuery.WithImage)
 	}
 }
+
+func TestReportObjectReadsAThingQuery(t *testing.T) {
+	var object ReportObject
+	if err := json.Unmarshal([]byte(`{"name":"things","valueType":"object","thingQuery":{}}`), &object); err != nil {
+		t.Fatal(err)
+	}
+	if object.ThingQuery == nil {
+		t.Error("an empty thingQuery must be set")
+	}
+}
