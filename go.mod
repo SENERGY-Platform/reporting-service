@@ -10,9 +10,9 @@ require (
 	github.com/SENERGY-Platform/go-service-base/struct-logger v0.8.2
 	github.com/SENERGY-Platform/go-service-base/util v1.1.0
 	github.com/SENERGY-Platform/models/go v0.0.0-20261124133222-4fa8ec1f8523
-	github.com/SENERGY-Platform/permissions-v2 v1.2.1
+	github.com/SENERGY-Platform/permissions-v2 v1.2.2
 	github.com/SENERGY-Platform/service-commons v0.0.0-20261209082138-e19d6c29eeec
-	github.com/SENERGY-Platform/timescale-wrapper v0.5.10
+	github.com/SENERGY-Platform/timescale-wrapper v0.5.19
 	github.com/gin-contrib/cors v1.7.11
 	github.com/gin-contrib/requestid v1.0.10
 	github.com/gin-gonic/gin v1.12.0
