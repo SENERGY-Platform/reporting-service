@@ -24,12 +24,12 @@ github.com/SENERGY-Platform/go-service-base/util v1.1.0 h1:dsfWSfv+k0xr1kgasjIfw
 github.com/SENERGY-Platform/go-service-base/util v1.1.0/go.mod h1:/gs/BaaSNwC+jbjsSgWDPoeMhfq8uJsf0WVQtyjP+wM=
 github.com/SENERGY-Platform/models/go v0.0.0-20261124133222-4fa8ec1f8523 h1:+GntkbOVUI3sM5xbKs2r27EZUjeaXZx1FjoSIi+sZ0M=
 github.com/SENERGY-Platform/models/go v0.0.0-20261124133222-4fa8ec1f8523/go.mod h1:5B2cSnYKuAmeco4mJPhY5eVO+oMqXLmnl9wxh1G7e9E=
-github.com/SENERGY-Platform/permissions-v2 v1.2.1 h1:lwVZNQuFrlqOHDLINYHU5Jo/vy1IUJK19J2L8qJ366M=
-github.com/SENERGY-Platform/permissions-v2 v1.2.1/go.mod h1:w+dan5zqy4/Qtp2kjXqf7djHBE/1WT5TIhXTnqsYpMM=
+github.com/SENERGY-Platform/permissions-v2 v1.2.2 h1:QxhWz7yblwDVXVwI0mU45znGH0vs/14YqBmkv3wE1+8=
+github.com/SENERGY-Platform/permissions-v2 v1.2.2/go.mod h1:w+dan5zqy4/Qtp2kjXqf7djHBE/1WT5TIhXTnqsYpMM=
 github.com/SENERGY-Platform/service-commons v0.0.0-20261209082138-e19d6c29eeec h1:F8QpTHrZjPXNNQu6LqttZn3Lkw+exud00z8YiGmURH0=
 github.com/SENERGY-Platform/service-commons v0.0.0-20261209082138-e19d6c29eeec/go.mod h1:dASBk5BzLBrjcR5pG2+x6jihClnOH+BFKt5IAAgnLQo=
-github.com/SENERGY-Platform/timescale-wrapper v0.5.10 h1:520umhBM+SnHxsAvVmWbyOErJHY7S682DOuBfH8mEpE=
-github.com/SENERGY-Platform/timescale-wrapper v0.5.10/go.mod h1:89qfdj7e9lOdvoom3u0qQKYGRsXRFIz8dzWtW5F5Wdw=
+github.com/SENERGY-Platform/timescale-wrapper v0.5.19 h1:XniV8BUfWSCXeyCewGKTxgqyr7zHN0wlW8hFd+tLM9M=
+github.com/SENERGY-Platform/timescale-wrapper v0.5.19/go.mod h1:89qfdj7e9lOdvoom3u0qQKYGRsXRFIz8dzWtW5F5Wdw=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/bradfitz/gomemcache v0.0.0-20260422231931-4d751bb6e37c h1:6Gpm9YYUEQx2T9zMsYolQhr6sjwwGtFitSA0pQsa7a8=
